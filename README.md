@@ -1,7 +1,6 @@
 <div align="center">
 
-<!-- Когда загрузите картинку banner.png в корень репозитория, уберите символы комментирования вокруг строчки ниже: -->
-<!-- <img src="banner.png" alt="BONKFELL" width="600"> -->
+<img src="git.png" alt="BONKFELL" width="600">
 
 # BONKFELL — Громобой последнего мира
 
