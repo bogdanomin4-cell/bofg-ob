@@ -3,11 +3,6 @@
 <img src="git.png" alt="BONKFELL" width="600">
 
 # BONKFELL — Громобой последнего мира
-
-![Genre](https://shields.io)
-![Platform](https://shields.io)
-![Status](https://shields.io)
-
 <br>
 
 **Динамичный 3D-рогалик в стиле Vampire Survivors и Megabonk прямо в браузере.**  
