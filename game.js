@@ -1,146 +1,7 @@
-﻿import * as THREE from "three";
-
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-const rand = (min, max) => min + Math.random() * (max - min);
-const pick = (arr) => arr[(Math.random() * arr.length) | 0];
-
-const $ = (id) => document.getElementById(id);
-
-const SFX = {
-  ctx: null, muted: false,
-  ensure() {
-    if (this.muted) return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    if (!this.ctx) this.ctx = new AC();
-    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
-  },
-  tone(freq = 220, dur = 0.12, type = "square", vol = 0.08, slide = null, when = 0) {
-    if (this.muted) return;
-    this.ensure();
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime + when;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(Math.max(40, freq), t);
-    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, slide), t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(this.ctx.destination);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  },
-  hit() { this.tone(180, 0.09, "square", 0.07, 70); },
-  bonk() { this.tone(110, 0.18, "sawtooth", 0.12, 45); this.tone(70, 0.22, "triangle", 0.08, 35, 0.02); },
-  pickup() { this.tone(880, 0.08, "sine", 0.05, 1200); },
-  level() { [440, 660, 880, 1100].forEach((f, i) => this.tone(f, 0.14, "square", 0.05, f * 1.02, i * 0.07)); },
-  hurt() { this.tone(140, 0.16, "sawtooth", 0.09, 55); },
-  die() { this.tone(180, 0.5, "sawtooth", 0.08, 35); this.tone(90, 0.6, "triangle", 0.06, 25, 0.05); }
-};
-
-function makeCanvas(w, h, draw) {
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  const ctx = c.getContext("2d");
-  ctx.imageSmoothingEnabled = false;
-  draw(ctx, w, h);
-  return c;
-}
-
-function makeTex(w, h, draw, opts = {}) {
-  const t = new THREE.CanvasTexture(makeCanvas(w, h, draw));
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.wrapS = opts.wrapS ?? THREE.RepeatWrapping;
-  t.wrapT = opts.wrapT ?? THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  if (opts.repeat) t.repeat.set(opts.repeat[0], opts.repeat[1]);
-  return t;
-}
-
-const TEX = {};
-function grassTex() {
-  return TEX.grass || (TEX.grass = makeTex(64, 64, (ctx, w, h) => {
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const n = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
-        const v = Math.abs(n);
-        let r = 58, g = 120, b = 54;
-        if (v > 0.78) { r = 74; g = 145; b = 64; }
-        else if (v > 0.55) { r = 48; g = 102; b = 44; }
-        else if (v > 0.35) { r = 63; g = 128; b = 56; }
-        if ((x + y) % 16 === 0 && v > 0.6) { r = 90; g = 82; b = 58; }
-        ctx.fillStyle = `rgb(${r},${g},${b})`;
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
-  }, { repeat: [18, 18] }));
-}
-
-function faceTex(skin = "#e8c39a", eye = "#1a1a2a") {
-  const k = 'face_'+skin+'_'+eye; if (TEX[k]) return TEX[k];
-  return TEX[k] = makeTex(16, 16, (ctx) => {
-    ctx.fillStyle = skin; ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = "#00000022";
-    for (let i = 0; i < 18; i++) ctx.fillRect((Math.random()*16)|0, (Math.random()*16)|0, 1, 1);
-    ctx.fillStyle = eye;
-    ctx.fillRect(4, 5, 2, 2); ctx.fillRect(10, 5, 2, 2);
-    ctx.fillStyle = "#fff"; ctx.fillRect(4, 5, 1, 1); ctx.fillRect(10, 5, 1, 1);
-    ctx.fillStyle = "#8a4a3a"; ctx.fillRect(5, 11, 6, 1); ctx.fillRect(6, 12, 4, 1);
-    ctx.fillStyle = "#c98a74"; ctx.fillRect(3, 3, 10, 1);
-  }, { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
-}
-
-function armorTex(base = "#5a6a86", accent = "#8ea0bf") {
-  const k = 'armor_'+base+'_'+accent; if (TEX[k]) return TEX[k];
-  return TEX[k] = makeTex(16, 16, (ctx) => {
-    ctx.fillStyle = base; ctx.fillRect(0, 0, 16, 16);
-    for (let y = 0; y < 16; y += 4) {
-      for (let x = 0; x < 16; x += 4) {
-        ctx.fillStyle = ((x+y)/4)%2===0 ? accent : base;
-        ctx.fillRect(x, y, 4, 4);
-        ctx.fillStyle = "#ffffff18"; ctx.fillRect(x, y, 4, 1);
-        ctx.fillStyle = "#00000025"; ctx.fillRect(x, y+3, 4, 1);
-      }
-    }
-  }, { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
-}
-
-function monsterTex(base = "#6a8a4a", dark = "#355028") {
-  const k = 'mon_'+base+'_'+dark; if (TEX[k]) return TEX[k];
-  return TEX[k] = makeTex(16, 16, (ctx) => {
-    ctx.fillStyle = base; ctx.fillRect(0, 0, 16, 16);
-    for (let i = 0; i < 40; i++) {
-      ctx.fillStyle = Math.random() > 0.5 ? dark : "#ffffff12";
-      ctx.fillRect((Math.random()*16)|0, (Math.random()*16)|0, 1, 1);
-    }
-  }, { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
-}
-
-function stoneTex() {
-  if (TEX.stone) return TEX.stone;
-  return TEX.stone = makeTex(16, 16, (ctx) => {
-    ctx.fillStyle = "#7a7f86"; ctx.fillRect(0, 0, 16, 16);
-    for (let i = 0; i < 50; i++) {
-      const v = 90 + ((Math.random()*50)|0);
-      ctx.fillStyle = `rgb(${v},${v+2},${v+8})`;
-      ctx.fillRect((Math.random()*16)|0, (Math.random()*16)|0, 2, 2);
-    }
-    ctx.fillStyle = "#00000020";
-    ctx.fillRect(0,0,16,1); ctx.fillRect(0,15,16,1); ctx.fillRect(0,0,1,16); ctx.fillRect(15,0,1,16);
-  }, { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping });
-}
-const LEVELUP_CARDS = [
-  { id: "damage", name: "+Урон", desc: "Удары наносят больше урона.", color: "#ff8a3d", apply(g){ g.player.damageMult *= 1.22; } },
-  { id: "speed",  name: "+Скорость атаки", desc: "Молот бьёт чаще.", color: "#ffd166", apply(g){ g.player.attackCooldown = Math.max(0.22, g.player.attackCooldown * 0.82); } },
-  { id: "move",   name: "+Скорость бега", desc: "Быстрее бегай по арене.", color: "#7bf0b0", apply(g){ g.player.moveSpeed *= 1.15; } },
-  { id: "radius", name: "+Размер дубины", desc: "Радиус удара становится шире.", color: "#62e9ff", apply(g){ g.player.attackRange *= 1.18; g.player.hammerScale *= 1.08; g.refreshHammerScale(); } },
-  { id: "heal",   name: "Лечение", desc: "Восстанавливает здоровье и даёт +макс HP.", color: "#8dffb8", apply(g){ g.player.maxHp += 12; g.player.hp = Math.min(g.player.maxHp, g.player.hp + Math.max(24, g.player.maxHp * 0.35)); } },
-];
+/* ==========================================================================
+   BONKFELL — ядро игры: сцена, герой, меню, кузница, интерфейс
+   ========================================================================== */
+"use strict";
 
 class Game {
   constructor() {
@@ -150,67 +11,135 @@ class Game {
     this.renderer = null;
     this.clock = new THREE.Clock();
     this.keys = {};
-    this.state = "menu"; // menu | playing | paused | levelup | gameover
+    this.state = "menu";
     this.player = null;
     this.enemies = [];
-    this.crystals = [];
+    this.pickups = [];
     this.particles = [];
-    this.floatTexts = [];
+    this.projectiles = [];
+    this.effects = [];
+    this.orbitGroup = null;
+    this.orbitBlades = [];
+    this.floatCount = 0;
+    this.enemySeq = 1;
     this.time = 0;
     this.score = 0;
     this.kills = 0;
     this.wave = 1;
-    this.spawnTimer = 0;
-    this.bossTimer = 35;
-    this.waveBannerTimer = 0;
-    this.shake = 0;
-    this.xpNeeded = 8;
+    this.runCoins = 0;
+    this.xpNeeded = typeof xpForLevel === "function" ? xpForLevel(1) : 6;
+    this.waveTimer = WAVE_TIME;
+    this.spawnTimer = 1;
+    this.chestTimer = 24;
+    this.bossTimer = BOSS_TIMES[0];
+    this.nextBossIndex = 0;
+    this.bossCount = 0;
+    this.activeBoss = null;
     this.pendingLevelUps = 0;
-    this.best = this.loadBest();
-    this.arenaRadius = 34;
-    this.ground = null;
-    this.sun = null;
-    this.hemi = null;
-    this.menuCamAngle = 0;
+    this.upgradeChoices = [];
+    this.upgradeSource = "level";
+    this.pendingVictory = false;
+    this.endless = false;
+    this.won = false;
+    this.arenaRadius = ARENA_RADIUS;
+    this.menuCamAngle = 0.7;
     this.audioUnlocked = false;
+    this.shake = 0;
+    this.buildKey = "";
+    this.sharedMats = new Set();
+    this.touchMove = { x: 0, y: 0 };
+    this.stickActive = false;
+    this.hitStop = 0;
+    this.settingsReturn = null;
+
+    this.meta = this.loadMeta();
+    this.best = this.loadBest();
+    this.settings = this.loadSettings();
+    try {
+      const savedHero = localStorage.getItem("bonkfell_hero");
+      this.selectedHero = HEROES[savedHero] ? savedHero : "bjorn";
+      SFX.muted = localStorage.getItem("bonkfell_muted") === "1";
+    } catch { this.selectedHero = "bjorn"; }
   }
 
+  /* ------------------------------ Хранилище ------------------------------ */
+  loadMeta() {
+    try {
+      const raw = JSON.parse(localStorage.getItem("bonkfell_meta_v2") || "null");
+      if (raw && typeof raw.coins === "number") {
+        raw.levels = raw.levels || {};
+        raw.coins = Math.max(0, Math.floor(raw.coins));
+        return raw;
+      }
+    } catch { /* ignore */ }
+    return { coins: 0, levels: {} };
+  }
+  saveMeta() {
+    try { localStorage.setItem("bonkfell_meta_v2", JSON.stringify(this.meta)); } catch { /* ignore */ }
+  }
+  metaLvl(id) { return this.meta.levels[id] || 0; }
   loadBest() {
-    try { return JSON.parse(localStorage.getItem("bonkfell_best") || "null"); } catch { return null; }
+    try {
+      const rec = JSON.parse(localStorage.getItem("bonkfell_best") || "null");
+      if (rec && typeof rec.score === "number") return rec;
+    } catch { /* ignore */ }
+    return null;
   }
   saveBest() {
-    const rec = { score: this.score, kills: this.kills, level: this.player?.level || 1, time: this.time };
+    const rec = { score: this.score, kills: this.kills, level: this.player?.level || 1, time: this.time, won: !!this.won };
     if (!this.best || rec.score > this.best.score) {
       this.best = rec;
-      try { localStorage.setItem("bonkfell_best", JSON.stringify(rec)); } catch {}
+      try { localStorage.setItem("bonkfell_best", JSON.stringify(rec)); } catch { /* ignore */ }
       return true;
     }
     return false;
   }
 
+  /* ------------------------------ Запуск ------------------------------ */
   init() {
-    this.createRenderer();
-    this.createScene();
-    this.bindInput();
-    this.buildWorld();
-    this.resetRun(true);
-    this.showScreen("screen-menu");
-    this.updateMenuBest();
-    this.updateHUD();
-    window.__bonkfellReady = true;
-    const loading = $("loading");
-    if (loading) loading.classList.add("is-hidden");
-    requestAnimationFrame(this.loop);
+    try {
+      Assets.init();
+      this.sharedMats = new Set(Object.values(Assets.mat));
+      this.createRenderer();
+      this.createScene();
+      this.applySettings();
+      this.buildWorld();
+      this.bindInput();
+      this.renderHeroPicks();
+      this.resetRun(true);
+      this.setState("menu");
+      this.updateMenuBest();
+      this.updateHeroUI();
+      this.updateHUD(true);
+      if (SFX.muted) $("btn-sound")?.classList.add("is-muted");
+      window.__bonkfellReady = true;
+      clearTimeout(window.__bonkfellBootTimer);
+      $("loading")?.classList.add("is-hidden");
+      // Загружаем KayKit-модели (асинхронно). После загрузки пересобираем меню.
+      if (this.loadModels) {
+        this.loadModels().then(() => {
+          if (this.state === "menu" && this.modelsReady) {
+            this.resetRun(true);
+            this.updateHeroUI();
+          }
+        });
+      }
+      requestAnimationFrame(this.loop);
+    } catch (err) {
+      console.error(err);
+      const load = $("loading");
+      if (load) load.classList.add("is-error");
+      const sub = $("loading-sub");
+      if (sub) sub.textContent = "Не удалось запустить 3D-сцену. Проверь, что браузер поддерживает WebGL и рядом лежит three.min.js.";
+    }
   }
 
   createRenderer() {
-    const canvas = this.canvas || document.createElement("canvas");
-    this.canvas = canvas;
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Для слабых ПК: без динамических теней, только круглые blob-тени.
+    renderer.shadowMap.enabled = false;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -220,192 +149,145 @@ class Game {
 
   createScene() {
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x8ab7d8, 0.012);
-    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 220);
+    this.scene.fog = new THREE.FogExp2(0xa6d0e6, 0.0085);
+    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 280);
     this.camera.position.set(0, 24, 24);
     this.camera.lookAt(0, 0, 0);
 
-    this.hemi = new THREE.HemisphereLight(0xcff2ff, 0x5a6a3a, 1.05);
+    this.hemi = new THREE.HemisphereLight(0xd9f4ff, 0x5a6a3a, 1.02);
     this.scene.add(this.hemi);
 
-    this.sun = new THREE.DirectionalLight(0xfff1cf, 1.65);
+    this.sun = new THREE.DirectionalLight(0xfff1cf, 1.75);
     this.sun.position.set(18, 28, 14);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const d = 34;
-    this.sun.shadow.camera.left = -d;
-    this.sun.shadow.camera.right = d;
-    this.sun.shadow.camera.top = d;
-    this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 90;
-    this.sun.shadow.bias = -0.0005;
+    this.sun.castShadow = false;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
-    // soft sky dome
-    const skyGeo = new THREE.SphereGeometry(120, 16, 12);
-    const skyMat = new THREE.MeshBasicMaterial({ color: 0x89c5e8, side: THREE.BackSide, fog: false });
-    const sky = new THREE.Mesh(skyGeo, skyMat);
-    sky.userData.keep = true;
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(150, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex(), side: THREE.BackSide, fog: false })
+    );
     this.scene.add(sky);
+
+    const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(8, 16, 12), new THREE.MeshBasicMaterial({ color: 0xfff4cf, fog: false }));
+    sunDisc.position.set(62, 58, -82);
+    this.scene.add(sunDisc);
   }
 
   buildWorld() {
-    // Ground
-    const groundGeo = new THREE.PlaneGeometry(120, 120, 1, 1);
-    const groundMat = new THREE.MeshLambertMaterial({ map: grassTex() });
-    this.ground = new THREE.Mesh(groundGeo, groundMat);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.ground.receiveShadow = true;
-    this.ground.userData.keep = true;
-    this.scene.add(this.ground);
+    const g = Assets.geo, m = Assets.mat;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(150, 150, 1, 1), m.grass);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
 
-    // Arena ring stones / props
-    const stoneMat = new THREE.MeshLambertMaterial({ map: stoneTex() });
-    for (let i = 0; i < 28; i++) {
-      const a = (i / 28) * Math.PI * 2;
-      const r = this.arenaRadius + rand(1.5, 4.5);
-      const rock = new THREE.Mesh(new THREE.BoxGeometry(rand(1.2,2.8), rand(0.5,1.6), rand(1.2,2.6)), stoneMat);
-      rock.position.set(Math.cos(a) * r, rock.geometry.parameters.height / 2 - 0.1, Math.sin(a) * r);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(ARENA_RADIUS - 0.22, ARENA_RADIUS + 0.22, 80), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    this.scene.add(ring);
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(ARENA_RADIUS - 0.7, ARENA_RADIUS - 0.56, 80), ringMat.clone());
+    ring2.material.opacity = 0.16;
+    ring2.rotation.x = -Math.PI / 2;
+    ring2.position.y = 0.045;
+    this.scene.add(ring2);
+
+    // Камни по краю арены
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * TAU + rand(-0.05, 0.05);
+      const r = ARENA_RADIUS + rand(1.3, 4.2);
+      const w = rand(1.2, 2.9), h = rand(0.6, 2.2), dpt = rand(1.2, 2.8);
+      const rock = boxMesh(m.rock, w, h, dpt, Math.cos(a) * r, h / 2 - 0.1, Math.sin(a) * r);
       rock.rotation.y = rand(0, Math.PI);
-      rock.castShadow = true;
       rock.receiveShadow = true;
-      rock.userData.keep = true;
       this.scene.add(rock);
     }
-    // A few trees
-    for (let i = 0; i < 18; i++) {
-      const a = rand(0, Math.PI * 2);
-      const r = rand(10, this.arenaRadius - 3);
-      this.makeTree(Math.cos(a) * r, Math.sin(a) * r);
-    }
-  }
 
-  makeTree(x, z) {
-    const g = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 1.8, 6), new THREE.MeshLambertMaterial({ color: 0x7a4f2d }));
-    trunk.position.y = 0.9; trunk.castShadow = true; trunk.receiveShadow = true;
-    const leaves = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 2.2), new THREE.MeshLambertMaterial({ map: monsterTex("#5fa04a", "#3d7a33") }));
-    leaves.position.y = 2.5; leaves.castShadow = true; leaves.receiveShadow = true;
-    const leaves2 = leaves.clone();
-    leaves2.scale.set(0.7,0.7,0.7); leaves2.position.y = 3.7;
-    g.add(trunk, leaves, leaves2);
-    g.position.set(x, 0, z);
-    g.userData.keep = true;
-    this.scene.add(g);
-    return g;
-  }
-  // ---------- Entity creation ----------
-  spawnEnemy(forceType=null) {
-    const t = forceType || this.pickEnemyType();
-    const def = this.enemyDef(t);
-    const angle = Math.random() * Math.PI * 2;
-    const dist = this.arenaRadius - 2 + rand(1, 6);
-    const x = this.player.pos.x + Math.cos(angle) * dist;
-    const z = this.player.pos.z + Math.sin(angle) * dist;
-    const pos = new THREE.Vector3(clamp(x,-this.arenaRadius+1,this.arenaRadius-1),0,clamp(z,-this.arenaRadius+1,this.arenaRadius-1));
-
-    const g = new THREE.Group();
-    g.position.copy(pos);
-
-    let bodyMat, headMat;
-    if (t === "slime") { bodyMat = new THREE.MeshLambertMaterial({ map: makeSlimeTexture() }); headMat = bodyMat; }
-    else if (t === "skeleton") { bodyMat = new THREE.MeshLambertMaterial({ map: makeBoneTexture() }); headMat = bodyMat; }
-    else { bodyMat = new THREE.MeshLambertMaterial({ map: makeGolemTexture() }); headMat = bodyMat; }
-
-    const body = new THREE.Mesh(new THREE.BoxGeometry(def.size[0], def.size[1], def.size[2]), bodyMat);
-    body.position.y = def.size[1]/2;
-    body.castShadow = true; body.receiveShadow = true;
-    g.add(body);
-
-    // eyes / face details
-    if (t === "slime") {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,0.05), new THREE.MeshBasicMaterial({color:0x111111}));
-      const e1 = eye.clone(); e1.position.set(-0.18, def.size[1]*0.62, def.size[2]/2+0.01); g.add(e1);
-      const e2 = eye.clone(); e2.position.set(0.18, def.size[1]*0.62, def.size[2]/2+0.01); g.add(e2);
-    } else if (t === "skeleton") {
-      const head = new THREE.Mesh(new THREE.BoxGeometry(def.size[0]*0.7, def.size[0]*0.7, def.size[0]*0.7), headMat);
-      head.position.y = def.size[1] + def.size[0]*0.35; head.castShadow = true; g.add(head);
-      const armGeo = new THREE.BoxGeometry(0.18,0.7,0.18);
-      const a1 = new THREE.Mesh(armGeo, bodyMat); a1.position.set(-def.size[0]*0.65, def.size[1]*0.7, 0); g.add(a1);
-      const a2 = new THREE.Mesh(armGeo, bodyMat); a2.position.set(def.size[0]*0.65, def.size[1]*0.7, 0); g.add(a2);
-    } else {
-      const head = new THREE.Mesh(new THREE.BoxGeometry(def.size[0]*0.65, def.size[0]*0.55, def.size[0]*0.6), headMat);
-      head.position.y = def.size[1] + def.size[0]*0.28; head.castShadow = true; g.add(head);
-      const armGeo = new THREE.BoxGeometry(0.45,1.2,0.45);
-      const a1 = new THREE.Mesh(armGeo, bodyMat); a1.position.set(-def.size[0]*0.7, def.size[1]*0.65, 0); g.add(a1);
-      const a2 = new THREE.Mesh(armGeo, bodyMat); a2.position.set(def.size[0]*0.7, def.size[1]*0.65, 0); g.add(a2);
-      const eyeMat = new THREE.MeshBasicMaterial({color:0xff8a50});
-      const e1 = new THREE.Mesh(new THREE.BoxGeometry(0.14,0.14,0.05), eyeMat); e1.position.set(-0.2, def.size[1]+def.size[0]*0.28, def.size[0]*0.31); g.add(e1);
-      const e2 = e1.clone(); e2.position.x = 0.2; g.add(e2);
+    // Каменные обелиски с рунами
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      const r = ARENA_RADIUS + 2.6;
+      const ox = Math.cos(a) * r, oz = Math.sin(a) * r;
+      const pillar = boxMesh(m.rock, 1.25, 4.4, 1.25, ox, 2.2, oz);
+      pillar.rotation.y = -a;
+      pillar.receiveShadow = true;
+      this.scene.add(pillar);
+      const cap = boxMesh(m.rock, 1.55, 0.35, 1.55, ox, 4.5, oz);
+      cap.rotation.y = -a;
+      this.scene.add(cap);
+      const rune = boxMesh(m.rune, 0.34, 1.1, 0.12, ox - Math.sin(a) * 0.66, 2.5, oz + Math.cos(a) * 0.66, false);
+      rune.rotation.y = -a;
+      this.scene.add(rune);
     }
 
-    const shadow = new THREE.Mesh(new THREE.CircleGeometry(def.radius*0.9, 12), new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.2}));
-    shadow.rotation.x = -Math.PI/2; shadow.position.y = 0.02; g.add(shadow);
-
-    this.world.add(g);
-    this.enemies.push({
-      type:t, mesh:g, body,
-      pos:pos.clone(), vel:new THREE.Vector3(),
-      hp:def.hp, maxHp:def.hp, speed:def.speed, radius:def.radius,
-      damage:def.damage, xp:def.xp, score:def.score,
-      hitFlash:0, dead:false, bob:Math.random()*Math.PI*2, squash:1
-    });
-  }
-
-  enemyDef(type) {
-    const waveMul = 1 + (this.wave - 1) * 0.08;
-    if (type === "slime") return { hp: 26*waveMul, speed: 2.4+this.wave*0.03, radius:0.7, damage:8, xp:4, score:12, size:[0.9,0.7,0.9] };
-    if (type === "skeleton") return { hp: 48*waveMul, speed: 2.9+this.wave*0.03, radius:0.8, damage:12, xp:7, score:22, size:[0.8,1.2,0.7] };
-    if (type === "golem") return { hp: 180*waveMul, speed: 1.45+this.wave*0.015, radius:1.35, damage:20, xp:20, score:80, size:[1.8,1.8,1.6] };
-    return { hp: 40, speed: 2.2, radius:0.8, damage:10, xp:5, score:10, size:[0.9,1,0.9] };
-  }
-
-  pickEnemyType() {
-    const r = Math.random();
-    if (this.wave < 2) return "slime";
-    if (this.wave < 4) return r < 0.7 ? "slime" : "skeleton";
-    if (this.wave < 7) return r < 0.45 ? "slime" : (r < 0.9 ? "skeleton" : "golem");
-    return r < 0.25 ? "slime" : (r < 0.75 ? "skeleton" : "golem");
-  }
-
-  spawnCrystal(pos, value=1) {
-    const g = new THREE.Group();
-    g.position.copy(pos);
-    g.position.y = 0.6;
-    const mat = new THREE.MeshLambertMaterial({ color: 0x76f7ff, emissive: 0x2ad7ff, emissiveIntensity: 0.55 });
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), mat);
-    gem.castShadow = true;
-    g.add(gem);
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshBasicMaterial({ color:0xa8fbff, transparent:true, opacity:0.35 }));
-    g.add(glow);
-    this.world.add(g);
-    this.crystals.push({ mesh:g, gem, pos:g.position.clone(), vel:new THREE.Vector3(rand(-1,1),0,rand(-1,1)), value, bob:Math.random()*Math.PI*2, dead:false });
-  }
-
-  spawnParticles(pos, color=0xffcc66, count=10, spread=1, speed=4, up=2.5, size=0.18, life=0.7) {
-    for (let i=0;i<count;i++) {
-      const mat = new THREE.MeshBasicMaterial({ color, transparent:true, opacity:1 });
-      const m = new THREE.Mesh(new THREE.BoxGeometry(size,size,size), mat);
-      m.position.copy(pos);
-      m.position.y += 0.4 + Math.random()*0.6;
-      m.rotation.set(Math.random()*Math.PI,Math.random()*Math.PI,Math.random()*Math.PI);
-      this.world.add(m);
-      const vel = new THREE.Vector3((Math.random()-0.5)*spread*speed, Math.random()*up + 0.8, (Math.random()-0.5)*spread*speed);
-      this.particles.push({ mesh:m, vel, life: life*(0.6+Math.random()*0.6), maxLife:life, spin:new THREE.Vector3(rand(-6,6),rand(-6,6),rand(-6,6)), dead:false });
+    // Деревья за ареной
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * TAU + rand(-0.08, 0.08);
+      const r = rand(37, 50);
+      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.85, 1.45));
     }
+    // Пара деревьев внутри у самого края
+    for (let i = 0; i < 5; i++) {
+      const a = rand(0, TAU);
+      const r = rand(29.5, 32);
+      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.8, 1.05));
+    }
+
+    // Трава и цветы (без теней, только для настроения)
+    const decor = new THREE.Group();
+    for (let i = 0; i < 90; i++) {
+      const a = rand(0, TAU), r = Math.sqrt(Math.random()) * (ARENA_RADIUS - 2);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const tuft = boxMesh(m.leaves2, 0.14, rand(0.35, 0.65), 0.14, x, 0.2, z, false);
+      tuft.rotation.y = rand(0, Math.PI);
+      tuft.rotation.z = rand(-0.2, 0.2);
+      decor.add(tuft);
+    }
+    const flowerMats = [m.flowerY, m.flowerW, m.flowerP];
+    for (let i = 0; i < 46; i++) {
+      const a = rand(0, TAU), r = Math.sqrt(Math.random()) * (ARENA_RADIUS - 2.5);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const stem = boxMesh(m.leaves2, 0.06, 0.36, 0.06, x, 0.18, z, false);
+      const head = boxMesh(pick(flowerMats), 0.22, 0.14, 0.22, x, 0.4, z, false);
+      head.rotation.y = rand(0, Math.PI);
+      decor.add(stem, head);
+    }
+    this.scene.add(decor);
   }
 
+  makeTree(x, z, s = 1) {
+    const m = Assets.mat, g = Assets.geo;
+    const tree = new THREE.Group();
+    const trunk = new THREE.Mesh(g.cyl, m.trunk);
+    trunk.scale.set(0.34 * s, 2.2 * s, 0.34 * s);
+    trunk.position.y = 1.1 * s;
+    trunk.castShadow = true;
+    tree.add(trunk);
+    const leaves = boxMesh(m.leaves, 2.35 * s, 2.0 * s, 2.35 * s, 0, 2.85 * s, 0);
+    leaves.rotation.y = rand(0, Math.PI);
+    tree.add(leaves);
+    const top = boxMesh(m.leaves2, 1.55 * s, 1.45 * s, 1.55 * s, rand(-0.15, 0.15) * s, 4.0 * s, rand(-0.15, 0.15) * s);
+    top.rotation.y = rand(0, Math.PI);
+    tree.add(top);
+    tree.position.set(x, 0, z);
+    this.scene.add(tree);
+    return tree;
+  }
+
+  /* ------------------------------ Ввод ------------------------------ */
   bindInput() {
     window.addEventListener("resize", () => this.onResize());
     window.addEventListener("keydown", (e) => this.onKeyDown(e));
     window.addEventListener("keyup", (e) => this.onKeyUp(e));
+    window.addEventListener("blur", () => { this.keys = {}; this.touchMove.x = 0; this.touchMove.y = 0; this.stickActive = false; $("touch-knob")?.style.setProperty("transform", "translate(0px,0px)"); });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.state === "playing") this.pauseGame();
     });
 
-    const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", (e) => { e.preventDefault(); fn(); }); };
+    const bind = (id, fn) => {
+      const el = $(id);
+      if (el) el.addEventListener("click", (e) => { e.preventDefault(); fn(); });
+    };
     bind("btn-play", () => { SFX.ensure(); this.startGame(); });
     bind("btn-restart", () => { SFX.ensure(); this.startGame(); });
     bind("btn-pause", () => this.togglePause());
@@ -413,12 +295,57 @@ class Game {
     bind("btn-pause-restart", () => { SFX.ensure(); this.startGame(); });
     bind("btn-pause-menu", () => this.goToMenu());
     bind("btn-gameover-menu", () => this.goToMenu());
-    bind("btn-sound", () => {
-      SFX.muted = !SFX.muted;
-      const b = $("btn-sound");
-      if (b) b.classList.toggle("is-muted", SFX.muted);
-      if (!SFX.muted) SFX.ensure();
-    });
+    bind("btn-victory-menu", () => this.goToMenu());
+    bind("btn-continue", () => { SFX.ensure(); this.continueEndless(); });
+    bind("btn-forge", () => { SFX.ensure(); this.openForge(); });
+    bind("btn-forge-close", () => this.closeForge());
+    bind("btn-sound", () => this.toggleSound());
+    bind("btn-settings", () => this.openSettings());
+    bind("btn-pause-settings", () => this.openSettings());
+    bind("btn-settings-close", () => this.closeSettings());
+    bind("btn-settings-close-x", () => this.closeSettings());
+    bind("btn-settings-reset", () => this.resetBestRecord());
+    bind("btn-settings-fullscreen", () => this.toggleFullscreen());
+
+    // Мобильное управление
+    const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (isCoarse) document.body.classList.add("is-touch");
+    window.addEventListener("touchstart", () => document.body.classList.add("is-touch"), { once: true, passive: true });
+
+    const stick = $("touch-stick"), knob = $("touch-knob"), dashBtn = $("touch-dash");
+    if (stick && knob) {
+      const moveStick = (e) => {
+        const rect = stick.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+        let dx = e.clientX - cx, dy = e.clientY - cy;
+        const max = rect.width * 0.34;
+        const len = Math.hypot(dx, dy);
+        if (len > max) { dx = (dx / len) * max; dy = (dy / len) * max; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        this.touchMove.x = dx / max;
+        this.touchMove.y = dy / max;
+      };
+      stick.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        this.stickActive = true;
+        try { stick.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        SFX.ensure();
+        moveStick(e);
+      });
+      stick.addEventListener("pointermove", (e) => { if (this.stickActive) moveStick(e); });
+      const endStick = (e) => {
+        this.stickActive = false;
+        this.touchMove.x = 0; this.touchMove.y = 0;
+        knob.style.transform = "translate(0px, 0px)";
+        try { if (e && e.pointerId !== undefined) stick.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      };
+      stick.addEventListener("pointerup", endStick);
+      stick.addEventListener("pointercancel", endStick);
+      stick.addEventListener("lostpointercapture", endStick);
+    }
+    if (dashBtn) {
+      dashBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); SFX.ensure(); this.requestDash(); });
+    }
   }
 
   onResize() {
@@ -431,27 +358,178 @@ class Game {
   onKeyDown(e) {
     const k = e.code;
     this.keys[k] = true;
-    if (["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].includes(k)) e.preventDefault();
-
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(k)) e.preventDefault();
     if (!this.audioUnlocked) { SFX.ensure(); this.audioUnlocked = true; }
+    if (e.repeat) return;
 
-    if (k === "Enter" && this.state === "menu") this.startGame();
-    if ((k === "Enter" || k === "KeyR") && this.state === "gameover") this.startGame();
+    if (k === "Enter" && this.state === "menu") { this.startGame(); return; }
+    if ((k === "Enter" || k === "KeyR") && this.state === "gameover") { this.startGame(); return; }
+    if (k === "KeyR" && this.state === "victory") { this.startGame(); return; }
     if (k === "KeyP" || k === "Escape") {
-      if (this.state === "playing") this.pauseGame();
+      if (this.state === "settings") this.closeSettings();
+      else if (this.state === "playing") this.pauseGame();
       else if (this.state === "paused") this.resumeGame();
+      else if (this.state === "forge") this.closeForge();
+      return;
     }
-    if (k === "KeyM") { SFX.muted = !SFX.muted; const b = $("btn-sound"); if (b) b.classList.toggle("is-muted", SFX.muted); }
+    if (k === "KeyM") { this.toggleSound(); return; }
     if (this.state === "levelup") {
       if (k === "Digit1" || k === "Numpad1") this.chooseUpgrade(0);
       if (k === "Digit2" || k === "Numpad2") this.chooseUpgrade(1);
       if (k === "Digit3" || k === "Numpad3") this.chooseUpgrade(2);
+      return;
     }
+    if (this.state === "playing" && (k === "Space" || k === "ShiftLeft" || k === "ShiftRight")) this.requestDash();
   }
   onKeyUp(e) { this.keys[e.code] = false; }
 
+  requestDash() {
+    if (this.state === "playing" && this.player && this.player.alive) this.player.dashRequested = true;
+  }
+
+  toggleSound() {
+    SFX.muted = !SFX.muted;
+    $("btn-sound")?.classList.toggle("is-muted", SFX.muted);
+    try { localStorage.setItem("bonkfell_muted", SFX.muted ? "1" : "0"); } catch { /* ignore */ }
+    if (typeof Music !== "undefined") Music.applyGain();
+    if (!SFX.muted) { SFX.ensure(); SFX.pickup(); }
+  }
+
+  /* ------------------------------ Настройки ------------------------------ */
+  loadSettings() {
+    const s = { ...DEFAULT_SETTINGS };
+    try {
+      const raw = JSON.parse(localStorage.getItem("bonkfell_settings_v1") || "null");
+      if (raw && typeof raw === "object") {
+        for (const k of Object.keys(DEFAULT_SETTINGS)) {
+          if (typeof raw[k] === typeof DEFAULT_SETTINGS[k]) {
+            s[k] = typeof raw[k] === "number" ? clamp(Math.round(raw[k]), 0, 100) : raw[k];
+          }
+        }
+      }
+    } catch { /* ignore */ }
+    return s;
+  }
+  saveSettings() {
+    try { localStorage.setItem("bonkfell_settings_v1", JSON.stringify(this.settings)); } catch { /* ignore */ }
+  }
+  applySettings() {
+    const s = this.settings || DEFAULT_SETTINGS;
+    if (typeof SFX !== "undefined" && SFX.setVolumes) SFX.setVolumes(s.sfxVol / 100, s.musicVol / 100);
+    if (typeof Music !== "undefined") { Music.setEnabled(s.music); Music.applyGain(); }
+    // Тени — дешёвые blob-тени (динамическую shadow map не включаем).
+    this.showBlobs = s.shadows !== false;
+    if (this.sun) this.sun.castShadow = false;
+    if (this.renderer) this.renderer.shadowMap.enabled = false;
+    if (!s.shake) this.shake = 0;
+    const fps = $("fps-counter");
+    if (fps) fps.classList.toggle("is-on", !!s.fps);
+    const low = $("low-hp");
+    if (low && !s.flashes) low.classList.remove("is-low");
+    // Применяем видимость blob-теней к уже созданным объектам.
+    if (this.player && this.player.shadow) this.player.shadow.visible = this.showBlobs;
+    for (const e of this.enemies) if (e.shadow) e.shadow.visible = this.showBlobs;
+  }
+  openSettings() {
+    if (this.state !== "menu" && this.state !== "paused") return;
+    this.settingsReturn = this.state === "paused" ? "paused" : "menu";
+    SFX.ensure();
+    this.setState("settings");
+    this.renderSettings();
+    const note = $("settings-note"); if (note) note.textContent = "";
+    this.updateFullscreenLabel();
+  }
+  closeSettings() {
+    if (this.state !== "settings") return;
+    this.saveSettings();
+    SFX.pickup();
+    const back = this.settingsReturn === "paused" ? "paused" : "menu";
+    this.settingsReturn = null;
+    this.setState(back);
+  }
+  renderSettings() {
+    const box = $("settings-list");
+    if (!box) return;
+    const s = this.settings;
+    box.innerHTML = SETTINGS_DEFS.map((def) => {
+      const on = !!s[def.key];
+      const dim = def.dimWhen && !s[def.dimWhen] ? " is-off" : "";
+      if (def.type === "toggle") {
+        return `<div class="setting-row${dim}" data-setting-row="${def.key}">
+          <div class="setting-info"><strong class="setting-name">${def.name}</strong><span class="setting-desc">${def.desc || ""}</span></div>
+          <button class="setting-toggle ${on ? "is-on" : ""}" type="button" role="switch" aria-checked="${on}" aria-label="${def.name}" data-set-toggle="${def.key}"></button>
+        </div>`;
+      }
+      return `<div class="setting-row${dim}" data-setting-row="${def.key}">
+        <div class="setting-info"><strong class="setting-name">${def.name}</strong><span class="setting-desc">${def.desc || ""}</span></div>
+        <label class="setting-range"><input type="range" min="0" max="100" step="5" value="${s[def.key]}" data-set-range="${def.key}" aria-label="${def.name}"><output data-set-out="${def.key}">${s[def.key]}%</output></label>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-set-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.setToggle;
+        this.settings[key] = !this.settings[key];
+        SFX.ensure();
+        this.applySettings();
+        this.saveSettings();
+        this.renderSettings();
+        SFX.pickup();
+      });
+    });
+    box.querySelectorAll("[data-set-range]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const key = inp.dataset.setRange;
+        const val = clamp(Number(inp.value) || 0, 0, 100);
+        this.settings[key] = val;
+        const out = box.querySelector(`[data-set-out="${key}"]`);
+        if (out) out.textContent = val + "%";
+        this.applySettings();
+      });
+      inp.addEventListener("change", () => {
+        this.saveSettings();
+        SFX.ensure();
+        SFX.pickup();
+      });
+    });
+  }
+  resetBestRecord() {
+    this.best = null;
+    try { localStorage.removeItem("bonkfell_best"); } catch { /* ignore */ }
+    this.updateMenuBest();
+    const note = $("settings-note"); if (note) note.textContent = "Рекорд сброшен — вперёд за новым!";
+    SFX.buy();
+  }
+  updateFullscreenLabel() {
+    const btn = $("btn-settings-fullscreen");
+    if (btn) btn.textContent = document.fullscreenElement ? "ВЫЙТИ ИЗ ПОЛНОГО ЭКРАНА" : "ВО ВЕСЬ ЭКРАН";
+  }
+  toggleFullscreen() {
+    const note = $("settings-note");
+    try {
+      if (!document.fullscreenElement) {
+        const req = document.documentElement.requestFullscreen?.();
+        if (req && req.catch) req.catch(() => { if (note) note.textContent = "Полный экран недоступен в этом браузере"; });
+      } else {
+        document.exitFullscreen?.();
+      }
+    } catch { if (note) note.textContent = "Полный экран недоступен в этом браузере"; }
+  }
+
+  /* ------------------------------ Музыка ------------------------------ */
+  syncMusic() {
+    if (typeof Music === "undefined") return;
+    let mode = "menu";
+    if (this.state === "playing") mode = (this.activeBoss && this.activeBoss.alive) ? "boss" : "battle";
+    else if (this.state === "paused" || this.state === "levelup") mode = "quiet";
+    else if (this.state === "gameover" || this.state === "victory") mode = "quiet";
+    else if (this.state === "forge") mode = "forge";
+    else if (this.state === "settings") mode = this.settingsReturn === "paused" ? "quiet" : "menu";
+    Music.setMode(mode);
+  }
+
+  /* ------------------------------ Экраны и состояния ------------------------------ */
   showScreen(id) {
-    const screens = ["screen-menu", "screen-levelup", "screen-pause", "screen-gameover"];
+    const screens = ["screen-menu", "screen-levelup", "screen-pause", "screen-gameover", "screen-victory", "screen-forge", "screen-settings"];
     for (const s of screens) {
       const el = $(s);
       if (!el) continue;
@@ -460,898 +538,438 @@ class Game {
       el.setAttribute("aria-hidden", on ? "false" : "true");
     }
     const hud = $("hud");
-    const hudOn = id === null || id === "hud" || this.state === "playing" || this.state === "paused" || this.state === "levelup";
+    const hudOn = ["playing", "paused", "levelup"].includes(this.state);
     if (hud) {
-      hud.classList.toggle("is-active", this.state !== "menu");
-      hud.setAttribute("aria-hidden", this.state === "menu" ? "true" : "false");
+      hud.classList.toggle("is-active", hudOn);
+      hud.setAttribute("aria-hidden", hudOn ? "false" : "true");
     }
   }
 
   setState(next) {
     this.state = next;
-    if (next === "menu") this.showScreen("screen-menu");
-    else if (next === "playing") this.showScreen(null);
-    else if (next === "paused") this.showScreen("screen-pause");
-    else if (next === "levelup") this.showScreen("screen-levelup");
-    else if (next === "gameover") this.showScreen("screen-gameover");
+    const map = {
+      menu: "screen-menu", playing: null, paused: "screen-pause", levelup: "screen-levelup",
+      gameover: "screen-gameover", victory: "screen-victory", forge: "screen-forge", settings: "screen-settings"
+    };
+    this.showScreen(map[next] ?? null);
+    if (next === "menu" || next === "forge" || next === "gameover" || next === "victory") {
+      $("low-hp")?.classList.remove("is-low");
+      if (next === "menu") $("fx-layer").innerHTML = "";
+    }
+    this.syncMusic();
   }
 
+  /* ------------------------------ Забег ------------------------------ */
   resetRun(keepMenu = false) {
     this.clearEntities();
     this.time = 0;
     this.score = 0;
     this.kills = 0;
     this.wave = 1;
-    this.spawnTimer = 1.2;
-    this.bossTimer = 35;
-    this.waveBannerTimer = 0;
-    this.shake = 0;
-    this.xpNeeded = 8;
+    this.runCoins = 0;
+    this.xpNeeded = typeof xpForLevel === "function" ? xpForLevel(1) : 6;
+    this.waveTimer = WAVE_TIME;
+    this.spawnTimer = keepMenu ? 999 : 0.9;
+    this.chestTimer = 24;
+    this.bossTimer = BOSS_TIMES[0];
+    this.nextBossIndex = 0;
+    this.bossCount = 0;
+    this.activeBoss = null;
     this.pendingLevelUps = 0;
     this.upgradeChoices = [];
+    this.upgradeSource = "level";
+    this.pendingVictory = false;
+    this.endless = false;
+    this.won = false;
+    this.shake = 0;
+    this.hitStop = 0;
+    this.buildKey = "";
     this.player = this.createPlayer();
-    this.player.upgrades = [];
-    this.updateHUD();
+    this.addWeapon(this.player.hero.weapon, 1);
     this.hideBossBar();
-    if (!keepMenu) this.spawnWave(5);
-    else this.spawnWave(3);
+    if (keepMenu) this.spawnMenuCrowd(); else this.spawnWave(4);
+    this.updateHUD(true);
   }
 
   clearEntities() {
-    const kill = (obj) => {
+    const remove = (obj, disposeMats = false) => {
       if (!obj) return;
       this.scene.remove(obj);
-      obj.traverse((n) => {
-        if (n.isMesh) {
-          if (n.geometry) n.geometry.dispose();
-          if (n.material) {
-            if (Array.isArray(n.material)) n.material.forEach(m => { m.dispose(); });
-            else { n.material.dispose(); }
-          }
+      if (disposeMats) obj.traverse((n) => {
+        if (!n.isMesh) return;
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        for (const mat of mats) {
+          if (mat && !this.sharedMats.has(mat)) mat.dispose?.();
         }
       });
     };
-    for (const e of this.enemies) kill(e.group);
-    for (const c of this.crystals) kill(c.mesh);
-    for (const p of this.particles) kill(p.mesh);
+    for (const e of this.enemies) remove(e.group);
+    for (const p of this.pickups) remove(p.mesh);
+    for (const p of this.particles) remove(p.mesh);
+    for (const pr of this.projectiles) remove(pr.group);
+    for (const fx of this.effects) remove(fx.mesh, true);
+    if (this.orbitGroup) remove(this.orbitGroup);
+    if (this.player) remove(this.player.group, true);
     this.enemies = [];
-    this.crystals = [];
+    this.pickups = [];
     this.particles = [];
-    if (this.player && this.player.group) kill(this.player.group);
+    this.projectiles = [];
+    this.effects = [];
+    this.orbitGroup = null;
+    this.orbitBlades = [];
+    this.orbitAngle = 0;
+    this.player = null;
+    this.activeBoss = null;
+    this.floatCount = 0;
+    this.hudTimer = 0;
+    this.hitStop = 0;
+    this._sfxAt = {};
+    this._pmats = {};
+    const fx = $("fx-layer");
+    if (fx) fx.innerHTML = "";
+    this.hideBossBar();
   }
 
   createPlayer() {
+    const h = HEROES[this.selectedHero] || HEROES.bjorn;
     const group = new THREE.Group();
-    group.position.set(0, 0, 0);
+    let model = null;
+    let tool = null, toolMount = null, toolOrb = null;
+    let rig = null, torso = null, head = null, face = null;
+    let legL = null, legR = null, armL = null, armR = null, cape = null, capeMesh = null;
+    let emblem = null, materials = {}, flashMats = [];
 
-    const bodyMat = new THREE.MeshLambertMaterial({ map: armorTex("#4b6288", "#89a6d4") });
-    const darkMat = new THREE.MeshLambertMaterial({ color: 0x2f3445 });
-    const skinMat = new THREE.MeshLambertMaterial({ map: faceTex() });
-    const bootMat = new THREE.MeshLambertMaterial({ color: 0x5b3a28 });
+    const modelKey = (typeof HERO_MODEL_KEY !== "undefined" && HERO_MODEL_KEY[h.id]) || null;
+    if (modelKey && this.modelsReady) {
+      model = this.makeCharacterModel(modelKey, { scale: 1.05, yaw: 0 });
+      if (model) {
+        group.add(model.root);
+        // Оружие крепим в кость правой руки, чтобы оно двигалось вместе с моделью.
+        toolMount = new THREE.Group();
+        // KayKit hand slot ориентирован специфично; подбираем нейтральный поворот.
+        toolMount.rotation.set(-Math.PI / 2, 0, 0);
+        toolMount.position.set(0, 0, 0);
+        if (model.handR) model.handR.add(toolMount);
+        else { toolMount.position.set(0.45, 1.0, 0.2); group.add(toolMount); }
+        tool = this.buildHeroTool(h);
+        toolMount.add(tool);
+        toolOrb = tool.userData.orb || null;
+        flashMats = model.flashMats || [];
+        // фиктивные ссылки, чтобы старый код не падал
+        rig = model.root; head = model.head; materials = { body: { emissive: { setHex(){} } } };
+      }
+    }
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.1, 0.7), bodyMat);
-    torso.position.y = 1.45; torso.castShadow = true; torso.receiveShadow = true;
-    group.add(torso);
+    if (!model) {
+      const built = this.buildHeroModel(h);
+      const bg = built;
+      // переносим детей в group
+      while (bg.group.children.length) group.add(bg.group.children[0]);
+      rig = bg.rig; torso = bg.torso; head = bg.head; face = bg.face;
+      legL = bg.legL; legR = bg.legR; armL = bg.armL; armR = bg.armR;
+      cape = bg.cape; capeMesh = bg.capeMesh; tool = bg.tool; toolMount = bg.toolMount;
+      toolOrb = bg.toolOrb; emblem = bg.emblem; materials = bg.materials; flashMats = bg.flashMats;
+    }
 
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.2, 0.75), darkMat);
-    belt.position.y = 0.95; belt.castShadow = true;
-    group.add(belt);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.72), skinMat);
-    head.position.y = 2.35; head.castShadow = true; head.receiveShadow = true;
-    group.add(head);
-
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.25, 0.78), new THREE.MeshLambertMaterial({ color: 0x5a3825 }));
-    hair.position.y = 2.72; hair.castShadow = true;
-    group.add(hair);
-
-    const legGeo = new THREE.BoxGeometry(0.28, 0.85, 0.3);
-    const leftLeg = new THREE.Mesh(legGeo, darkMat); leftLeg.position.set(-0.22, 0.42, 0); leftLeg.castShadow = true; group.add(leftLeg);
-    const rightLeg = new THREE.Mesh(legGeo, darkMat); rightLeg.position.set(0.22, 0.42, 0); rightLeg.castShadow = true; group.add(rightLeg);
-
-    const bootGeo = new THREE.BoxGeometry(0.32, 0.22, 0.42);
-    const lb = new THREE.Mesh(bootGeo, bootMat); lb.position.set(-0.22, 0.1, 0.05); lb.castShadow = true; group.add(lb);
-    const rb = new THREE.Mesh(bootGeo, bootMat); rb.position.set(0.22, 0.1, 0.05); rb.castShadow = true; group.add(rb);
-
-    const armGeo = new THREE.BoxGeometry(0.24, 0.8, 0.24);
-    const leftArm = new THREE.Mesh(armGeo, skinMat); leftArm.position.set(-0.7, 1.45, 0); leftArm.castShadow = true; group.add(leftArm);
-    const rightArm = new THREE.Mesh(armGeo, skinMat); rightArm.position.set(0.7, 1.45, 0); rightArm.castShadow = true; group.add(rightArm);
-
-    // Hammer
-    const hammer = new THREE.Group();
-    hammer.position.set(0.95, 1.35, 0.25);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.1, 6), new THREE.MeshLambertMaterial({ color: 0x8a5a2d }));
-    handle.position.y = 0.9; handle.castShadow = true;
-    hammer.add(handle);
-    const headMat2 = new THREE.MeshLambertMaterial({ map: stoneTex() });
-    const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.72, 0.72), headMat2);
-    hammerHead.position.y = 1.95; hammerHead.castShadow = true; hammerHead.receiveShadow = true;
-    hammer.add(hammerHead);
-    const capMat = new THREE.MeshLambertMaterial({ color: 0xffcf6d });
-    const cap1 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.76, 0.76), capMat); cap1.position.set(-0.58, 1.95, 0); hammer.add(cap1);
-    const cap2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.76, 0.76), capMat); cap2.position.set(0.58, 1.95, 0); hammer.add(cap2);
-    const glow = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.18, 0.78), new THREE.MeshBasicMaterial({ color: 0xfff0a0, transparent: true, opacity: 0.18 }));
-    glow.position.y = 1.95; hammer.add(glow);
-    group.add(hammer);
-
-    // Shadow blob
-    const shadowBlob = new THREE.Mesh(new THREE.CircleGeometry(0.8, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22 }));
-    shadowBlob.rotation.x = -Math.PI / 2;
-    shadowBlob.position.y = 0.02;
-    group.add(shadowBlob);
-
+    const shadow = shadowMesh(0.85);
+    shadow.visible = this.showBlobs !== false;
+    group.add(shadow);
     this.scene.add(group);
 
-    return {
-      group, torso, head, hair, leftLeg, rightLeg, leftArm, rightArm, hammer, shadowBlob,
-      pos: new THREE.Vector3(0, 0, 0),
-      vel: new THREE.Vector3(0, 0, 0),
-      dir: new THREE.Vector3(0, 0, 1),
-      hp: 100, maxHp: 100, xp: 0, level: 1,
-      radius: 0.9,
-      moveSpeed: 8.2,
-      attackRange: 3.1,
-      attackCooldown: 0.78,
-      attackTimer: 0.2,
-      attackAnim: 0,
-      damageMult: 1,
-      hammerScale: 1,
-      invuln: 0,
-      hurtFlash: 0,
-      bob: 0,
-      alive: true,
-      upgrades: []
+    const p = {
+      group, rig, torso, head, face,
+      leftLeg: legL, rightLeg: legR, leftArm: armL, rightArm: armR,
+      legL, legR, armL, armR,
+      cape, capeMesh, tool, toolMount,
+      toolType: h.tool, toolOrb, shadow, emblem,
+      materials, flashMats, hero: h, model,
+      pos: new THREE.Vector3(0, 0, 0), vel: new THREE.Vector3(0, 0, 0), facing: 0,
+      radius: 0.62, hp: 100, maxHp: 100, xp: 0, level: 1,
+      moveSpeed: 8, damageMult: 1, critChance: 0.08, critMult: 1.8, attackSpeedMult: 1,
+      pickupRadius: 4, armor: 1, regen: 0, goldMult: 1, revives: 0,
+      attackTimer: 0, attackAnim: 0, attackKind: null, swing: null, invuln: 0, hurtFlash: 0, bob: 0, alive: true,
+      weapons: {}, passives: {},
+      dashCd: 0, dashCdMax: 2.4, dashTime: 0, dashDir: new THREE.Vector3(1, 0, 0), dashTrail: 0, dashRequested: false,
+      yOff: 0, vy: 0, pushVX: 0, pushVZ: 0
     };
+    this.applyHeroStats(p);
+    return p;
   }
 
-  refreshHammerScale() {
-    if (!this.player || !this.player.hammer) return;
-    const s = this.player.hammerScale;
-    this.player.hammer.scale.set(s, s, s);
+  applyHeroStats(p) {
+    const h = p.hero, lv = this.meta.levels;
+    p.maxHp = h.hp + (lv.vitality || 0) * 15;
+    p.hp = p.maxHp;
+    p.moveSpeed = h.speed * (1 + 0.04 * (lv.agility || 0));
+    p.damageMult = h.damage * (1 + 0.08 * (lv.might || 0));
+    p.critChance = h.crit + 0.04 * (lv.fortune || 0);
+    p.pickupRadius = h.pickup * (1 + 0.15 * (lv.magnet || 0));
+    p.goldMult = 1 + 0.12 * (lv.fortune || 0);
+    p.revives = lv.revive || 0;
+  }
+
+  /* ------------------------------ Герои в меню ------------------------------ */
+  renderHeroPicks() {
+    const box = $("hero-picks");
+    if (!box) return;
+    box.innerHTML = HERO_LIST.map((h) => `
+      <button class="hero-pick" type="button" data-hero="${h.id}" style="--pick-color:${h.color}" aria-pressed="false" title="${h.blurb}">
+        <span class="hero-pick-ico">${iconSvg(h.icon)}</span>
+        <span class="hero-pick-text">
+          <span class="hero-pick-name">${h.name}</span>
+          <span class="hero-pick-title">${h.title}</span>
+          <span class="hero-pick-bonus">${h.bonus}</span>
+        </span>
+      </button>`).join("");
+    box.querySelectorAll(".hero-pick").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        SFX.ensure();
+        this.selectHero(btn.dataset.hero);
+      });
+    });
+  }
+
+  selectHero(id) {
+    if (!HEROES[id] || id === this.selectedHero || this.state !== "menu") return;
+    this.selectedHero = id;
+    try { localStorage.setItem("bonkfell_hero", id); } catch { /* ignore */ }
+    SFX.pickup();
+    this.resetRun(true);
+    this.updateHeroUI();
+  }
+
+  updateHeroUI() {
+    const h = HEROES[this.selectedHero] || HEROES.bjorn;
+    const name = $("hero-name"); if (name) name.textContent = h.name;
+    const title = $("hero-title"); if (title) title.textContent = h.title;
+    const crest = $("hero-crest-icon"); if (crest) crest.innerHTML = iconSvg(h.icon);
+    document.querySelectorAll(".hero-pick").forEach((btn) => {
+      const on = btn.dataset.hero === h.id;
+      btn.classList.toggle("is-selected", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    this.updateCoinsUI();
+  }
+
+  updateCoinsUI() {
+    const mc = $("menu-coins"); if (mc) mc.textContent = String(this.meta.coins);
+    const fc = $("forge-coins"); if (fc) fc.textContent = String(this.meta.coins);
+  }
+
+  /* ------------------------------ Кузница ------------------------------ */
+  openForge() {
+    if (this.state !== "menu") return;
+    this.setState("forge");
+    this.renderForge();
+  }
+  closeForge() {
+    if (this.state !== "forge") return;
+    this.setState("menu");
+    this.updateHeroUI();
+    this.updateMenuBest();
+  }
+  renderForge() {
+    const box = $("forge-list");
+    if (!box) return;
+    this.updateCoinsUI();
+    box.innerHTML = META_UPGRADES.map((def) => {
+      const lvl = this.metaLvl(def.id);
+      const maxed = lvl >= def.max;
+      const cost = metaCost(def, lvl);
+      const can = !maxed && this.meta.coins >= cost;
+      const pips = Array.from({ length: def.max }, (_, i) => `<span class="forge-pip ${i < lvl ? "is-on" : ""}"></span>`).join("");
+      return `
+        <article class="forge-card ${maxed ? "is-maxed" : ""}" style="--forge-color:${def.color}">
+          <span class="forge-ico">${iconSvg(def.icon)}</span>
+          <div class="forge-info">
+            <strong class="forge-name">${def.name}</strong>
+            <span class="forge-desc">${def.desc}</span>
+            <span class="forge-pips">${pips}</span>
+          </div>
+          <button class="forge-buy ${can ? "can-buy" : ""}" type="button" data-meta="${def.id}" ${can ? "" : "disabled"}>
+            ${maxed ? "МАКС" : `КУПИТЬ<span class="buy-cost">${cost} зол.</span>`}
+          </button>
+        </article>`;
+    }).join("");
+    box.querySelectorAll("[data-meta]").forEach((btn) => {
+      btn.addEventListener("click", () => this.buyMeta(btn.dataset.meta));
+    });
+  }
+  buyMeta(id) {
+    const def = META_UPGRADES.find((d) => d.id === id);
+    if (!def) return;
+    const lvl = this.metaLvl(id);
+    if (lvl >= def.max) return;
+    const cost = metaCost(def, lvl);
+    if (this.meta.coins < cost) return;
+    this.meta.coins -= cost;
+    this.meta.levels[id] = lvl + 1;
+    this.saveMeta();
+    SFX.buy();
+    this.renderForge();
+    this.updateHeroUI();
+  }
+
+  /* ------------------------------ Старт / пауза / финал ------------------------------ */
+  bankRunCoins() {
+    const earned = this.runCoins;
+    if (earned > 0) {
+      this.meta.coins += earned;
+      this.runCoins = 0;
+      this.saveMeta();
+      this.updateCoinsUI();
+    }
+    return earned;
   }
 
   startGame() {
+    SFX.ensure();
+    if (this.state === "playing" || this.state === "paused" || this.state === "levelup") this.bankRunCoins();
     this.resetRun(false);
     this.setState("playing");
-    this.showWaveBanner("ВОЛНА 1", "Твари лезут из чащи!", false);
-    SFX.ensure();
+    this.updateHeroUI();
+    this.updateHUD(true);
+    this.clock.getDelta();
+    this.showBanner("ВОЛНА", "1", "Твари уже бегут. Держись!");
   }
 
   pauseGame() {
     if (this.state !== "playing") return;
     this.setState("paused");
-    $("pause-time").textContent = this.formatTime(this.time);
-    $("pause-level").textContent = String(this.player.level);
-    $("pause-kills").textContent = String(this.kills);
+    const pt = $("pause-time"); if (pt) pt.textContent = fmtTime(this.time);
+    const pl = $("pause-level"); if (pl) pl.textContent = String(this.player?.level || 1);
+    const pk = $("pause-kills"); if (pk) pk.textContent = String(this.kills);
   }
-
   resumeGame() {
     if (this.state !== "paused") return;
     this.setState("playing");
+    this.clock.getDelta();
   }
-
   togglePause() {
     if (this.state === "playing") this.pauseGame();
     else if (this.state === "paused") this.resumeGame();
   }
-
   goToMenu() {
+    this.bankRunCoins();
     this.resetRun(true);
     this.setState("menu");
     this.updateMenuBest();
+    this.updateHeroUI();
+  }
+
+  fillResult(kind, earned, isNew) {
+    const prefix = kind === "victory" ? "victory" : "result";
+    const set = (id, val) => { const el = $(id); if (el) el.textContent = val; };
+    set(`${prefix}-score`, String(this.score));
+    set(`${prefix}-time`, fmtTime(this.time));
+    set(`${prefix}-level`, String(this.player?.level || 1));
+    set(`${prefix}-kills`, String(this.kills));
+    const build = $(kind === "victory" ? "victory-build" : "result-build");
+    if (build) this.renderBuildChips(build, this.getBuildSummary(), "Чистый забег без улучшений", "result");
+    const coins = $(kind === "victory" ? "victory-coins" : "gameover-coins");
+    if (coins) coins.textContent = `Золото за забег: +${earned}  •  В копилке: ${this.meta.coins}`;
+    const best = $(kind === "victory" ? "victory-best" : "gameover-best");
+    if (best && this.best) best.textContent = `Лучший забег: ${this.best.score} очков • ${fmtTime(this.best.time)} • ур. ${this.best.level}${this.best.won ? " • победа" : ""}`;
+    const rec = $(kind === "victory" ? "victory-record" : "new-record");
+    if (rec) rec.hidden = !isNew;
   }
 
   gameOver() {
-    if (this.state === "gameover") return;
-    this.player.alive = false;
+    if (this.state === "gameover" || this.state === "victory") return;
+    if (this.player) this.player.alive = false;
     this.setState("gameover");
     SFX.die();
+    const earned = this.bankRunCoins();
     const isNew = this.saveBest();
-    $("result-score").textContent = String(this.score);
-    $("result-time").textContent = this.formatTime(this.time);
-    $("result-level").textContent = String(this.player.level);
-    $("result-kills").textContent = String(this.kills);
-    const best = this.best;
-    $("gameover-best").textContent = best ? `Лучший забег: ${best.score} очков • ${this.formatTime(best.time)} • ур. ${best.level}` : "";
-    const nr = $("new-record");
-    if (nr) nr.hidden = !isNew;
-    const build = $("result-build");
-    if (build) {
-      build.innerHTML = "";
-      const chips = this.getBuildSummary();
-      if (!chips.length) {
-        const span = document.createElement("span");
-        span.className = "result-chip is-empty";
-        span.textContent = "Чистый забег без улучшений";
-        build.appendChild(span);
-      } else {
-        for (const c of chips) {
-          const span = document.createElement("span");
-          span.className = "result-chip";
-          span.style.setProperty("--chip-color", c.color);
-          span.innerHTML = `<span class="chip-ico">✦</span>${c.name} <span class="chip-lv">x${c.count}</span>`;
-          build.appendChild(span);
-        }
-      }
-    }
+    const quip = $("gameover-quip");
+    if (quip) quip.textContent = pick([
+      "Молот упал. Но эхо бонка ещё гремит над ареной.",
+      "Орда оказалась чуть более упрямой, чем ты.",
+      "Ничего, в кузнице уже готовят новые улучшения.",
+      "Смерть — это просто повод начать забег ещё наглее."
+    ]);
+    this.fillResult("gameover", earned, isNew);
     this.updateMenuBest();
+    this.updateHeroUI();
+  }
+
+  victory() {
+    if (this.state !== "playing") return;
+    this.won = true;
+    this.setState("victory");
+    SFX.victory();
+    const earned = this.bankRunCoins();
+    const isNew = this.saveBest();
+    const quip = $("victory-quip");
+    if (quip) quip.textContent = pick([
+      "Древний голем рассыпался в щебень. Легенда о твоём бонке переживёт века.",
+      "Арена очищена! Но где-то там уже собирается новая орда…",
+      "Три минуты чистой ярости — и ты стоишь на горе щебня."
+    ]);
+    this.fillResult("victory", earned, isNew);
+    this.updateMenuBest();
+    this.updateHeroUI();
+  }
+
+  continueEndless() {
+    if (this.state !== "victory") return;
+    this.endless = true;
+    this.won = true;
+    this.pendingVictory = false;
+    this.waveTimer = WAVE_TIME;
+    this.spawnTimer = 1.2;
+    this.bossTimer = ENDLESS_BOSS_INTERVAL;
+    this.chestTimer = 18;
+    this.setState("playing");
+    this.clock.getDelta();
+    this.showBanner("БЕСКОНЕЧНЫЙ ЗАБЕГ", "ДАЛЬШЕ!", "Боссы будут возвращаться. Сколько ты протянешь?");
+    this.updateHUD(true);
   }
 
   updateMenuBest() {
     const el = $("menu-record-value");
     if (!el) return;
     if (!this.best) { el.textContent = "Пока пусто — самое время начать"; return; }
-    el.textContent = `${this.best.score} очков • ${this.formatTime(this.best.time)} • ур. ${this.best.level}`;
+    el.textContent = `${this.best.score} очков • ${fmtTime(this.best.time)} • ур. ${this.best.level}${this.best.won ? " • победа" : ""}`;
   }
 
+  /* ------------------------------ Сборка ------------------------------ */
   getBuildSummary() {
-    const map = new Map();
-    for (const id of (this.player?.upgrades || [])) {
-      const def = LEVELUP_CARDS.find(c => c.id === id);
+    const p = this.player;
+    const items = [];
+    if (!p) return items;
+    for (const [id, w] of Object.entries(p.weapons || {})) {
+      const def = WEAPONS[id];
       if (!def) continue;
-      const prev = map.get(id) || { id, name: def.name, color: def.color, count: 0 };
-      prev.count++; map.set(id, prev);
+      items.push({ id: "w_" + id, name: def.name, color: def.color, icon: def.icon, count: w.level, kind: "weapon" });
     }
-    return [...map.values()];
-  }
-
-  // ---------------- spawning ----------------
-  enemyDef(type) {
-    if (type === "slime") return { type, name:"Слизень", hp: 26, speed: 2.8, radius: 0.75, xp: 2, score: 12, dmg: 8, color:"#72d65a", dark:"#3d8a33", scale:0.9 };
-    if (type === "skeleton") return { type, name:"Скелет", hp: 44, speed: 2.35, radius: 0.85, xp: 3, score: 18, dmg: 10, color:"#d8d3c8", dark:"#8f8a82", scale:1.0 };
-    if (type === "golem") return { type, name:"Голем", hp: 220, speed: 1.45, radius: 1.45, xp: 12, score: 90, dmg: 18, color:"#8a8f98", dark:"#5b616a", scale:1.7, boss:true };
-    return this.enemyDef("slime");
-  }
-
-  makeEnemy(type, pos) {
-    const def = this.enemyDef(type);
-    const g = new THREE.Group();
-    g.position.copy(pos);
-
-    const mat = new THREE.MeshLambertMaterial({ map: monsterTex(def.color, def.dark) });
-    const dark = new THREE.MeshLambertMaterial({ color: def.dark });
-
-    if (type === "slime") {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 1.1), mat);
-      body.position.y = 0.45; body.castShadow = true; body.receiveShadow = true; g.add(body);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.35, 0.8), mat);
-      top.position.y = 1.0; top.castShadow = true; g.add(top);
-      const eye1 = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,0.1), new THREE.MeshBasicMaterial({color:0x1a1a1a}));
-      eye1.position.set(-0.2,0.62,0.56); g.add(eye1);
-      const eye2 = eye1.clone(); eye2.position.x = 0.2; g.add(eye2);
-    } else if (type === "skeleton") {
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.5), mat);
-      torso.position.y = 1.25; torso.castShadow = true; g.add(torso);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.65,0.65,0.65), mat);
-      head.position.y = 2.15; head.castShadow = true; g.add(head);
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff4a5a });
-      const e1 = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,0.08), eyeMat); e1.position.set(-0.15,2.18,0.34); g.add(e1);
-      const e2 = e1.clone(); e2.position.x = 0.15; g.add(e2);
-      const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.7,0.25,0.45), dark); pelvis.position.y = 0.68; pelvis.castShadow = true; g.add(pelvis);
-      const legGeo = new THREE.BoxGeometry(0.18,0.75,0.18);
-      const l1 = new THREE.Mesh(legGeo, mat); l1.position.set(-0.2,0.35,0); l1.castShadow = true; g.add(l1);
-      const l2 = new THREE.Mesh(legGeo, mat); l2.position.set(0.2,0.35,0); l2.castShadow = true; g.add(l2);
-      const armGeo = new THREE.BoxGeometry(0.16,0.8,0.16);
-      const a1 = new THREE.Mesh(armGeo, mat); a1.position.set(-0.6,1.25,0); a1.rotation.z = 0.35; a1.castShadow = true; g.add(a1);
-      const a2 = new THREE.Mesh(armGeo, mat); a2.position.set(0.6,1.25,0); a2.rotation.z = -0.35; a2.castShadow = true; g.add(a2);
-    } else { // golem
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.7, 1.2), mat);
-      body.position.y = 1.55; body.castShadow = true; body.receiveShadow = true; g.add(body);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.9,0.7,0.8), mat);
-      head.position.y = 2.75; head.castShadow = true; g.add(head);
-      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffb35a });
-      const e1 = new THREE.Mesh(new THREE.BoxGeometry(0.18,0.12,0.08), eyeMat); e1.position.set(-0.2,2.78,0.42); g.add(e1);
-      const e2 = e1.clone(); e2.position.x = 0.2; g.add(e2);
-      const armGeo = new THREE.BoxGeometry(0.55,1.5,0.55);
-      const a1 = new THREE.Mesh(armGeo, dark); a1.position.set(-1.25,1.35,0); a1.castShadow = true; g.add(a1);
-      const a2 = new THREE.Mesh(armGeo, dark); a2.position.set(1.25,1.35,0); a2.castShadow = true; g.add(a2);
-      const legGeo = new THREE.BoxGeometry(0.55,1.0,0.6);
-      const l1 = new THREE.Mesh(legGeo, dark); l1.position.set(-0.45,0.5,0); l1.castShadow = true; g.add(l1);
-      const l2 = new THREE.Mesh(legGeo, dark); l2.position.set(0.45,0.5,0); l2.castShadow = true; g.add(l2);
-      const rune = new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.1), new THREE.MeshBasicMaterial({ color:0x8ff7ff }));
-      rune.position.set(0,1.55,0.62); g.add(rune);
+    for (const [id, lvl] of Object.entries(p.passives || {})) {
+      if (!lvl) continue;
+      const def = PASSIVES[id];
+      if (!def) continue;
+      items.push({ id: "p_" + id, name: def.name, color: def.color, icon: def.icon, count: lvl, kind: "passive" });
     }
-
-    // shadow blob
-    const blob = new THREE.Mesh(new THREE.CircleGeometry(def.radius * 0.9, 14), new THREE.MeshBasicMaterial({ color:0x000000, transparent:true, opacity:0.18 }));
-    blob.rotation.x = -Math.PI/2; blob.position.y = 0.02; g.add(blob);
-
-    g.scale.setScalar(def.scale);
-    this.scene.add(g);
-
-    return {
-      group: g,
-      type,
-      def,
-      pos: pos.clone(),
-      vel: new THREE.Vector3(),
-      hp: def.hp,
-      maxHp: def.hp,
-      radius: def.radius * def.scale,
-      speed: def.speed * (1 + this.wave * 0.015),
-      dmg: def.dmg,
-      xp: def.xp,
-      score: def.score,
-      alive: true,
-      hitFlash: 0,
-      attackCd: rand(0.2, 0.8),
-      wobble: rand(0, Math.PI * 2),
-      deadTime: 0,
-    };
+    return items;
   }
 
-  spawnEnemy(type) {
-    const a = rand(0, Math.PI * 2);
-    const r = rand(this.arenaRadius - 2, this.arenaRadius + 7);
-    const pos = new THREE.Vector3(Math.cos(a)*r, 0, Math.sin(a)*r);
-    // Keep away from player a bit
-    if (this.player && pos.distanceTo(this.player.pos) < 8) {
-      pos.set(this.player.pos.x + Math.cos(a)*12, 0, this.player.pos.z + Math.sin(a)*12);
-    }
-    const e = this.makeEnemy(type, pos);
-    this.enemies.push(e);
-    return e;
-  }
-
-  spawnWave(count = 4) {
-    for (let i = 0; i < count; i++) {
-      const type = this.pickEnemyType();
-      this.spawnEnemy(type);
-    }
-  }
-
-  pickEnemyType() {
-    const w = this.wave;
-    const r = Math.random();
-    if (w < 2) return "slime";
-    if (w < 4) return r < 0.7 ? "slime" : "skeleton";
-    if (w < 6) return r < 0.45 ? "slime" : "skeleton";
-    return r < 0.28 ? "slime" : (r < 0.82 ? "skeleton" : "golem");
-  }
-
-  spawnBoss() {
-    const boss = this.spawnEnemy("golem");
-    boss.hp = Math.round(boss.hp * (1 + this.wave * 0.08));
-    boss.maxHp = boss.hp;
-    boss.speed *= 0.95;
-    boss.score += 120;
-    boss.xp += 10;
-    boss.isBoss = true;
-    boss.group.scale.multiplyScalar(1.15);
-    boss.radius *= 1.15;
-    this.showBossBar(boss);
-    this.showWaveBanner("БОСС!", "Древний голем вышел из чащи", true);
-    SFX.bonk();
-  }
-
-  // ---------------- update loop ----------------
-  loop = () => {
-    requestAnimationFrame(this.loop);
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    this.update(dt);
-    this.renderer.render(this.scene, this.camera);
-  };
-
-  update(dt) {
-    if (this.state === "menu") {
-      this.menuCamAngle += dt * 0.18;
-      const r = 26;
-      this.camera.position.set(Math.cos(this.menuCamAngle)*r, 18 + Math.sin(this.menuCamAngle*0.6)*1.5, Math.sin(this.menuCamAngle)*r);
-      this.camera.lookAt(0, 1.5, 0);
-      if (this.player && this.player.group) {
-        this.player.group.visible = true;
-        this.player.group.position.set(0, 0, 0);
-        this.player.group.rotation.y = this.menuCamAngle + Math.PI;
-        this.player.hammer.rotation.z = Math.sin(performance.now()*0.002) * 0.25;
-      }
-      // Idle enemies in menu for vibe
-      this.updateEnemies(dt, true);
-      this.updateCrystals(dt, true);
-      this.updateParticles(dt);
+  renderBuildChips(container, summary, emptyText = "Пока пусто", mode = "hud") {
+    if (!container) return;
+    if (!summary.length) {
+      container.innerHTML = mode === "hud"
+        ? `<span class="build-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.5 5 5.5.8-4 3.9.9 5.6-4.9-2.6-4.9 2.6.9-5.6-4-3.9 5.5-.8z"/></svg>${emptyText}</span>`
+        : `<span class="result-chip is-empty">${emptyText}</span>`;
       return;
     }
-
-    if (this.state === "paused" || this.state === "levelup" || this.state === "gameover") {
-      // keep subtle camera shake decay and render only
-      this.shake = Math.max(0, this.shake - dt * 4);
-      return;
-    }
-
-    if (this.state !== "playing") return;
-
-    this.time += dt;
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.wave += 1;
-      const count = 3 + Math.min(10, Math.floor(this.wave * 0.8));
-      this.spawnWave(count);
-      this.spawnTimer = clamp(3.2 - this.wave * 0.06, 1.2, 3.2);
-      this.showWaveBanner(`ВОЛНА ${this.wave}`, pick([
-        "Твари почуяли запах героя.",
-        "Им всё ещё мало.",
-        "Бей сильнее.",
-        "Орда становится злее!",
-        "Кто-то позвал подкрепление."
-      ]), false);
-      if (this.wave % 3 === 0) this.spawnEnemy("golem");
-    }
-
-    this.bossTimer -= dt;
-    if (this.bossTimer <= 0) {
-      this.spawnBoss();
-      this.bossTimer = 45;
-    }
-
-    this.updatePlayer(dt);
-    this.updateEnemies(dt, false);
-    this.updateCrystals(dt, false);
-    this.updateParticles(dt);
-    this.updateCamera(dt);
-    this.updateHUD();
-
-    if (this.player.hp <= 0) this.gameOver();
+    container.innerHTML = summary.map((item) => {
+      const cls = mode === "hud" ? "build-chip" : "result-chip";
+      return `<span class="${cls}" style="--chip-color:${item.color}"><span class="chip-ico">${iconSvg(item.icon)}</span>${item.name}<span class="chip-lv">x${item.count}</span></span>`;
+    }).join("");
   }
 
-  updatePlayer(dt) {
-    const p = this.player;
-    if (!p || !p.alive) return;
-
-    // Input relative to camera (isometric-ish)
-    const up = (this.keys["KeyW"] || this.keys["ArrowUp"]) ? 1 : 0;
-    const down = (this.keys["KeyS"] || this.keys["ArrowDown"]) ? 1 : 0;
-    const left = (this.keys["KeyA"] || this.keys["ArrowLeft"]) ? 1 : 0;
-    const right = (this.keys["KeyD"] || this.keys["ArrowRight"]) ? 1 : 0;
-    let ix = right - left;
-    let iz = down - up;
-
-    // Map to world using camera yaw around Y
-    const camDir = new THREE.Vector3();
-    this.camera.getWorldDirection(camDir);
-    camDir.y = 0; camDir.normalize();
-    const camRight = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0,1,0)).normalize().multiplyScalar(-1);
-    // Simpler: fixed isometric mapping matching camera angle
-    // For our camera (+x,+y,+z) looking at origin, screen-up corresponds to (-x,0,-z).
-    const move = new THREE.Vector3(0,0,0);
-    // Use fixed basis aligned with camera projection for intuitive WASD
-    const forward = new THREE.Vector3(-1,0,-1).normalize();
-    const rightV = new THREE.Vector3(1,0,-1).normalize();
-    move.addScaledVector(forward, up - down);
-    move.addScaledVector(rightV, right - left);
-
-    if (move.lengthSq() > 0) {
-      move.normalize();
-      p.vel.x = move.x * p.moveSpeed;
-      p.vel.z = move.z * p.moveSpeed;
-      // face move direction
-      const targetYaw = Math.atan2(move.x, move.z);
-      let dyaw = targetYaw - p.group.rotation.y;
-      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-      p.group.rotation.y += dyaw * Math.min(1, dt * 12);
-      p.bob += dt * 10;
-    } else {
-      p.vel.x = lerp(p.vel.x, 0, Math.min(1, dt * 10));
-      p.vel.z = lerp(p.vel.z, 0, Math.min(1, dt * 10));
-      p.bob += dt * 2;
-    }
-
-    p.pos.x += p.vel.x * dt;
-    p.pos.z += p.vel.z * dt;
-
-    // arena bounds
-    const len = Math.hypot(p.pos.x, p.pos.z);
-    const maxR = this.arenaRadius - 0.8;
-    if (len > maxR) {
-      const s = maxR / len;
-      p.pos.x *= s; p.pos.z *= s;
-    }
-
-    p.group.position.set(p.pos.x, 0, p.pos.z);
-
-    // walk bob
-    const moving = Math.hypot(p.vel.x, p.vel.z) > 0.4;
-    const bob = Math.sin(p.bob) * (moving ? 0.08 : 0.02);
-    p.torso.position.y = 1.45 + bob;
-    p.head.position.y = 2.35 + bob * 1.1;
-    p.hair.position.y = 2.72 + bob * 1.1;
-    p.leftArm.position.y = 1.45 + bob * 0.8;
-    p.rightArm.position.y = 1.45 + bob * 0.8;
-    p.leftLeg.scale.y = 1 + Math.sin(p.bob) * (moving ? 0.12 : 0.02);
-    p.rightLeg.scale.y = 1 - Math.sin(p.bob) * (moving ? 0.12 : 0.02);
-    p.leftLeg.position.y = 0.42;
-    p.rightLeg.position.y = 0.42;
-
-    // attack cooldown / animation
-    p.attackTimer -= dt;
-    if (p.attackAnim > 0) {
-      p.attackAnim -= dt;
-      const t = 1 - clamp(p.attackAnim / 0.22, 0, 1);
-      const swing = Math.sin(t * Math.PI);
-      p.hammer.rotation.x = -0.6 + swing * 1.9;
-      p.hammer.rotation.z = -0.1 + swing * 0.2;
-      p.hammer.position.y = 1.35 + swing * 0.15;
-    } else {
-      p.hammer.rotation.x = lerp(p.hammer.rotation.x, -0.25, dt * 8);
-      p.hammer.rotation.z = lerp(p.hammer.rotation.z, 0, dt * 8);
-      p.hammer.position.y = lerp(p.hammer.position.y, 1.35, dt * 8);
-    }
-
-    if (p.attackTimer <= 0) {
-      this.performAttack();
-    }
-
-    // hurt flash
-    if (p.hurtFlash > 0) {
-      p.hurtFlash -= dt;
-      const on = Math.sin(p.hurtFlash * 40) > 0;
-      p.torso.material.emissive = new THREE.Color(on ? 0xff3333 : 0x000000);
-      p.head.material.emissive = new THREE.Color(on ? 0xff3333 : 0x000000);
-    } else {
-      p.torso.material.emissive = new THREE.Color(0x000000);
-      p.head.material.emissive = new THREE.Color(0x000000);
-    }
-
-    if (p.invuln > 0) p.invuln -= dt;
-  }
-
-  performAttack() {
-    const p = this.player;
-    const range = p.attackRange;
-    let hitAny = false;
-    let killedAny = false;
-
-    // Find targets in radius in front/around (circle attack feels good)
-    for (const e of this.enemies) {
-      if (!e.alive) continue;
-      const dx = e.pos.x - p.pos.x;
-      const dz = e.pos.z - p.pos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= range + e.radius) {
-        hitAny = true;
-        const dmg = Math.round((12 + p.level * 2) * p.damageMult);
-        e.hp -= dmg;
-        e.hitFlash = 0.12;
-        // knockback
-        const nx = dist > 0.001 ? dx / dist : (Math.random()-0.5);
-        const nz = dist > 0.001 ? dz / dist : (Math.random()-0.5);
-        const kb = 8 + p.attackRange * 0.8;
-        e.vel.x += nx * kb;
-        e.vel.z += nz * kb;
-        // squash/stretch "bonk"
-        e.group.scale.setScalar(e.def.scale * 1.15);
-        e.group.scale.y = e.def.scale * 0.72;
-        this.spawnHitParticles(e.pos.x, 0.8, e.pos.z, e.def.color, 6);
-        this.spawnFloatingText(e.pos.x, 1.6, e.pos.z, String(dmg), false);
-        if (e.hp <= 0) {
-          this.killEnemy(e);
-          killedAny = true;
-        }
-      }
-    }
-
-    p.attackTimer = p.attackCooldown;
-    p.attackAnim = 0.22;
-    if (hitAny) {
-      this.shake = Math.max(this.shake, killedAny ? 0.45 : 0.2);
-      SFX.bonk();
-    } else {
-      // small whoosh feel by subtle anim only; no spam sound
-    }
-  }
-
-  updateEnemies(dt, idleOnly) {
-    const p = this.player;
-    for (const e of this.enemies) {
-      if (!e.alive) {
-        // death pop animation
-        e.deadTime += dt;
-        const t = clamp(e.deadTime / 0.25, 0, 1);
-        e.group.scale.setScalar(e.def.scale * (1 - t));
-        e.group.position.y = -t * 0.3;
-        continue;
-      }
-
-      // wobble
-      e.wobble += dt * 6;
-
-      // movement toward player
-      if (p && p.alive && !idleOnly) {
-        const dx = p.pos.x - e.pos.x;
-        const dz = p.pos.z - e.pos.z;
-        const dist = Math.hypot(dx, dz) || 0.001;
-        const nx = dx / dist;
-        const nz = dz / dist;
-
-        // desired velocity toward player
-        const desiredX = nx * e.speed;
-        const desiredZ = nz * e.speed;
-        // blend with knockback velocity
-        e.vel.x = lerp(e.vel.x, desiredX, Math.min(1, dt * 2.2));
-        e.vel.z = lerp(e.vel.z, desiredZ, Math.min(1, dt * 2.2));
-
-        e.pos.x += e.vel.x * dt;
-        e.pos.z += e.vel.z * dt;
-
-        // face player
-        e.group.rotation.y = Math.atan2(nx, nz);
-
-        // touch damage
-        const touchDist = dist;
-        if (touchDist < e.radius + p.radius) {
-          e.attackCd -= dt;
-          if (e.attackCd <= 0) {
-            this.damagePlayer(e.dmg);
-            e.attackCd = 0.7;
-            // push enemy back a bit
-            e.vel.x -= nx * 4;
-            e.vel.z -= nz * 4;
-          }
-        } else {
-          e.attackCd -= dt * 0.5;
-        }
-      } else {
-        // idle/menu wander
-        e.group.rotation.y += dt * 0.3;
-        e.pos.x += Math.sin(e.wobble * 0.3) * dt * 0.2;
-        e.pos.z += Math.cos(e.wobble * 0.3) * dt * 0.2;
-      }
-
-      // bounds
-      const len = Math.hypot(e.pos.x, e.pos.z);
-      const maxR = this.arenaRadius + 1;
-      if (len > maxR) { const s = maxR/len; e.pos.x *= s; e.pos.z *= s; }
-
-      // bob animation
-      const bob = Math.sin(e.wobble) * 0.08;
-      e.group.position.set(e.pos.x, Math.max(0, bob), e.pos.z);
-      // recover squash
-      e.group.scale.x = lerp(e.group.scale.x, e.def.scale, dt * 8);
-      e.group.scale.y = lerp(e.group.scale.y, e.def.scale, dt * 8);
-      e.group.scale.z = lerp(e.group.scale.z, e.def.scale, dt * 8);
-
-      // hit flash
-      if (e.hitFlash > 0) {
-        e.hitFlash -= dt;
-        e.group.traverse((n) => { if (n.isMesh && n.material && n.material.color) n.material.emissive && n.material.emissive.setHex(0xff6666); });
-      } else {
-        e.group.traverse((n) => { if (n.isMesh && n.material && n.material.emissive) n.material.emissive.setHex(0x000000); });
-      }
-    }
-
-    // cleanup dead enemies after pop
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
-      if (!e.alive && e.deadTime > 0.28) {
-        this.scene.remove(e.group);
-        e.group.traverse((n) => { if (n.isMesh) { n.geometry?.dispose?.(); n.material?.dispose?.(); } });
-        this.enemies.splice(i, 1);
-      }
-    }
-
-    // update boss bar
-    this.updateBossBar();
-  }
-
-  damagePlayer(amount) {
-    const p = this.player;
-    if (!p || !p.alive || p.invuln > 0 || this.state !== "playing") return;
-    p.hp -= amount;
-    p.hurtFlash = 0.25;
-    p.invuln = 0.45;
-    this.shake = Math.max(this.shake, 0.35);
-    SFX.hurt();
-    this.showDamageFlash();
-    this.spawnFloatingText(p.pos.x, 2.2, p.pos.z, "-" + amount, true);
-    if (p.hp <= 0) {
-      p.hp = 0;
-      this.updateHUD();
-      // death explosion
-      this.spawnHitParticles(p.pos.x, 1, p.pos.z, "#ff6b6b", 16);
-    }
-  }
-
-  killEnemy(e) {
-    if (!e.alive) return;
-    e.alive = false;
-    e.deadTime = 0;
-    this.kills++;
-    this.score += e.score;
-    SFX.hit();
-    this.spawnHitParticles(e.pos.x, 0.8, e.pos.z, e.def.color, 10);
-    this.spawnCrystal(e.pos.x, e.pos.z, e.xp);
-    if (e.isBoss) this.hideBossBar();
-  }
-
-  spawnCrystal(x, z, value) {
-    const geo = new THREE.OctahedronGeometry(0.28, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: 0x7df0ff, emissive: 0x2ad0ff, emissiveIntensity: 0.9 });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x, 0.55, z);
-    mesh.castShadow = true;
-    this.scene.add(mesh);
-    const glow = new THREE.PointLight(0x5de8ff, 0.8, 4);
-    glow.position.y = 0.2;
-    mesh.add(glow);
-    this.crystals.push({ mesh, pos: mesh.position, value, vel: new THREE.Vector3(rand(-1,1), 0, rand(-1,1)), bob: rand(0,Math.PI*2), dead:false });
-  }
-
-  updateCrystals(dt, idleOnly) {
-    const p = this.player;
-    for (const c of this.crystals) {
-      if (c.dead) continue;
-      c.bob += dt * 4;
-      c.mesh.rotation.y += dt * 2.5;
-      c.mesh.position.y = 0.55 + Math.sin(c.bob) * 0.12;
-
-      if (!idleOnly && p && p.alive) {
-        const dx = p.pos.x - c.mesh.position.x;
-        const dz = p.pos.z - c.mesh.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 4.2) {
-          const pull = (1 - dist / 4.2) * 18;
-          c.mesh.position.x += (dx / (dist || 1)) * pull * dt;
-          c.mesh.position.z += (dz / (dist || 1)) * pull * dt;
-        }
-        if (dist < 1.0) {
-          c.dead = true;
-          this.collectCrystal(c.value);
-        }
-      }
-    }
-    for (let i = this.crystals.length - 1; i >= 0; i--) {
-      if (this.crystals[i].dead) {
-        const c = this.crystals[i];
-        this.scene.remove(c.mesh);
-        c.mesh.traverse((n)=>{ if(n.isMesh){ n.geometry?.dispose?.(); n.material?.dispose?.(); }});
-        this.crystals.splice(i, 1);
-      }
-    }
-  }
-
-  collectCrystal(value) {
-    const p = this.player;
-    p.xp += value;
-    this.score += value * 2;
-    SFX.pickup();
-    this.spawnFloatingText(p.pos.x, 2.0, p.pos.z, `+${value}xp`, false, true);
-    while (p.xp >= this.xpNeeded) {
-      p.xp -= this.xpNeeded;
-      p.level += 1;
-      this.xpNeeded = Math.round(this.xpNeeded * 1.35 + 2);
-      this.pendingLevelUps++;
-    }
-    if (this.pendingLevelUps > 0 && this.state === "playing") {
-      this.openLevelUp();
-    }
-  }
-
-  openLevelUp() {
-    if (this.state !== "playing") return;
-    this.pendingLevelUps--;
-    this.setState("levelup");
-    SFX.level();
-    const box = $("upgrade-cards");
-    if (!box) return;
-    box.innerHTML = "";
-    const pool = [...LEVELUP_CARDS];
-    // shuffle
-    for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random()*(i+1))|0; [pool[i],pool[j]]=[pool[j],pool[i]]; }
-    this.upgradeChoices = pool.slice(0,3);
-    const labels = ["Обычное","Редкое","Эпик"];
-    this.upgradeChoices.forEach((card, idx) => {
-      const btn = document.createElement("button");
-      btn.className = `upgrade-card rarity-${idx===2?"epic":idx===1?"rare":"common"}`;
-      btn.style.setProperty("--delay", `${idx*0.07}s`);
-      btn.innerHTML = `
-        <div class="card-top">
-          <div class="card-icon" style="color:${card.color}"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></div>
-          <div class="card-meta"><span class="card-rarity">${labels[idx]||"Дар"}</span><span class="card-key">${idx+1}</span></div>
-        </div>
-        <h3 class="card-title">${card.name}</h3>
-        <p class="card-desc">${card.desc}</p>
-        <div class="card-footer"><span>Взять дар</span><span class="card-pips">${[0,1,2].map(i=>`<span class="card-pip ${i<=idx?'is-on':''}"></span>`).join('')}</span></div>
-      `;
-      btn.addEventListener("click", () => this.chooseUpgrade(idx));
-      box.appendChild(btn);
-    });
-    $("levelup-number").textContent = String(this.player.level);
-  }
-
-  chooseUpgrade(idx) {
-    if (this.state !== "levelup") return;
-    const card = this.upgradeChoices[idx];
-    if (!card) return;
-    card.apply(this);
-    this.player.upgrades = this.player.upgrades || [];
-    this.player.upgrades.push(card.id);
-    this.spawnFloatingText(this.player.pos.x, 2.2, this.player.pos.z, card.name, false);
-    SFX.pickup();
-
-    if (this.pendingLevelUps > 0) {
-      // open next
-      this.setState("playing"); // briefly switch so openLevelUp guard passes
-      this.openLevelUp();
-      return;
-    }
-    this.setState("playing");
-  }
-
-  spawnHitParticles(x, y, z, color = "#ffcc66", count = 8) {
-    for (let i = 0; i < count; i++) {
-      const size = rand(0.12, 0.28);
-      const geo = new THREE.BoxGeometry(size, size, size);
-      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(color), emissive: new THREE.Color(color), emissiveIntensity: 0.2 });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x + rand(-0.2,0.2), y + rand(-0.1,0.3), z + rand(-0.2,0.2));
-      mesh.castShadow = true;
-      this.scene.add(mesh);
-      this.particles.push({
-        mesh,
-        vel: new THREE.Vector3(rand(-4,4), rand(2,6), rand(-4,4)),
-        life: rand(0.35, 0.8),
-        maxLife: 0,
-        rot: new THREE.Vector3(rand(-8,8), rand(-8,8), rand(-8,8))
-      });
-      this.particles[this.particles.length-1].maxLife = this.particles[this.particles.length-1].life;
-    }
-  }
-
-  updateParticles(dt) {
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life -= dt;
-      p.vel.y -= 14 * dt;
-      p.mesh.position.x += p.vel.x * dt;
-      p.mesh.position.y += p.vel.y * dt;
-      p.mesh.position.z += p.vel.z * dt;
-      p.mesh.rotation.x += p.rot.x * dt;
-      p.mesh.rotation.y += p.rot.y * dt;
-      if (p.mesh.position.y < 0.1) { p.mesh.position.y = 0.1; p.vel.y *= -0.35; p.vel.x *= 0.7; p.vel.z *= 0.7; }
-      const t = clamp(p.life / (p.maxLife || 0.6), 0, 1);
-      p.mesh.scale.setScalar(Math.max(0.05, t));
-      if (p.life <= 0) {
-        this.scene.remove(p.mesh);
-        p.mesh.geometry?.dispose?.();
-        p.mesh.material?.dispose?.();
-        this.particles.splice(i, 1);
-      }
-    }
-  }
-
-  updateCamera(dt) {
+  /* ------------------------------ HUD ------------------------------ */
+  updateHUD(forceBuild = false) {
     const p = this.player;
     if (!p) return;
-    const target = new THREE.Vector3(p.pos.x, 0, p.pos.z);
-    const desired = new THREE.Vector3(target.x + 14, 19, target.z + 14);
-    this.camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
-    const look = new THREE.Vector3(target.x, 1.2, target.z);
-
-    // shake
-    if (this.shake > 0) {
-      this.shake = Math.max(0, this.shake - dt * 1.8);
-      const s = this.shake * 0.6;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
-      this.camera.position.z += (Math.random() - 0.5) * s;
-    }
-
-    this.camera.lookAt(look);
-    // keep sun following player for shadows
-    this.sun.position.set(p.pos.x + 18, 28, p.pos.z + 14);
-    this.sun.target.position.set(p.pos.x, 0, p.pos.z);
-    this.sun.target.updateMatrixWorld();
-  }
-
-  // ---------------- UI ----------------
-  formatTime(t) {
-    const m = Math.floor(t / 60);
-    const s = Math.floor(t % 60);
-    return `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;
-  }
-
-  updateHUD() {
-    if (!this.player) return;
-    const p = this.player;
     const hpPct = clamp((p.hp / p.maxHp) * 100, 0, 100);
     const xpPct = clamp((p.xp / this.xpNeeded) * 100, 0, 100);
     const hpFill = $("hp-fill"); if (hpFill) hpFill.style.width = hpPct + "%";
@@ -1363,41 +981,62 @@ class Game {
     const lvl = $("hud-level"); if (lvl) lvl.textContent = String(p.level);
     const score = $("hud-score"); if (score) score.textContent = String(this.score);
     const kills = $("hud-kills"); if (kills) kills.textContent = String(this.kills);
-    const timer = $("hud-timer"); if (timer) timer.textContent = this.formatTime(this.time);
-    const wave = $("wave-label"); if (wave) wave.textContent = `ВОЛНА ${this.wave}`;
+    const coins = $("hud-coins"); if (coins) coins.textContent = String(this.runCoins);
+    const timer = $("hud-timer"); if (timer) timer.textContent = fmtTime(this.time);
 
-    // low hp vignette
-    const low = $("low-hp");
-    if (low) low.classList.toggle("is-low", hpPct < 28 && this.state === "playing");
+    const wave = $("wave-label");
+    if (wave) wave.textContent = this.endless ? `ВОЛНА ${this.wave} • БЕСКОНЕЧНО` : `ВОЛНА ${Math.min(this.wave, MAX_WAVES)} / ${MAX_WAVES}`;
 
-    // build chips
-    const buildList = $("build-list");
-    if (buildList) {
-      const summary = this.getBuildSummary();
-      buildList.innerHTML = "";
-      if (!summary.length) {
-        buildList.innerHTML = `<span class="build-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.5 5 5.5.8-4 3.9.9 5.6-4.9-2.6-4.9 2.6.9-5.6-4-3.9 5.5-.8z"/></svg>Пока пусто — выбери первый дар</span>`;
+    const goal = $("hud-goal");
+    if (goal) {
+      let text = "";
+      let danger = false;
+      if (this.activeBoss && this.activeBoss.alive) {
+        text = `БОСС: ${this.activeBoss.name}`;
+        danger = true;
+      } else if (this.endless) {
+        text = "БЕСКОНЕЧНЫЙ РЕЖИМ";
+      } else if (this.time < RUN_DURATION) {
+        text = `ДО ФИНАЛА ${fmtTime(RUN_DURATION - this.time)}`;
+        danger = RUN_DURATION - this.time <= 30;
       } else {
-        for (const item of summary) {
-          const el = document.createElement("span");
-          el.className = "build-chip";
-          el.style.setProperty("--chip-color", item.color);
-          el.innerHTML = `<span class="chip-ico"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></span>${item.name}<span class="chip-lv">x${item.count}</span>`;
-          buildList.appendChild(el);
-        }
+        text = "ФИНАЛЬНЫЙ БОСС ЖДЁТ";
+        danger = true;
       }
+      goal.textContent = text;
+      goal.classList.toggle("is-danger", danger);
+    }
+
+    const low = $("low-hp");
+    if (low) low.classList.toggle("is-low", (!this.settings || this.settings.flashes) && hpPct < 28 && this.state === "playing");
+
+    const dashFill = $("dash-fill"), dashBox = $("dash-box"), dashText = $("dash-text");
+    if (dashFill && dashBox) {
+      const ready = p.dashCd <= 0;
+      const pct = ready ? 100 : (1 - clamp(p.dashCd / p.dashCdMax, 0, 1)) * 100;
+      dashFill.style.width = pct + "%";
+      dashBox.classList.toggle("is-ready", ready);
+      dashBox.classList.toggle("is-cooling", !ready);
+      if (dashText) dashText.textContent = ready ? "ГОТОВ" : p.dashCd.toFixed(1) + "с";
+    }
+
+    const summary = this.getBuildSummary();
+    const key = summary.map((i) => i.id + ":" + i.count).join("|");
+    if (forceBuild || key !== this.buildKey) {
+      this.buildKey = key;
+      this.renderBuildChips($("build-list"), summary, "Пока пусто — выбери первый дар", "hud");
     }
   }
 
-  showWaveBanner(kicker, sub, boss = false) {
+  /* ------------------------------ Баннер, босс, всплывающий текст ------------------------------ */
+  showBanner(kicker, title, sub, boss = false) {
     const b = $("wave-banner");
     if (!b) return;
-    $("banner-kicker").textContent = boss ? "ОПАСНОСТЬ" : "ВОЛНА";
-    $("banner-title").textContent = kicker.replace("ВОЛНА ", "");
-    $("banner-sub").textContent = sub;
+    const k = $("banner-kicker"); if (k) k.textContent = kicker;
+    const t = $("banner-title"); if (t) t.textContent = title;
+    const s = $("banner-sub"); if (s) s.textContent = sub || "";
     b.classList.toggle("is-boss", !!boss);
     b.classList.remove("is-visible");
-    // restart animation
     void b.offsetWidth;
     b.classList.add("is-visible");
   }
@@ -1405,25 +1044,36 @@ class Game {
   showBossBar(enemy) {
     const bar = $("boss-bar");
     if (!bar) return;
+    this.activeBoss = enemy;
     bar.classList.add("is-active");
-    $("boss-name").textContent = "ДРЕВНИЙ ГОЛЕМ";
+    bar.setAttribute("aria-hidden", "false");
+    const name = $("boss-name"); if (name) name.textContent = enemy.name || "БОСС";
     this.updateBossBar(enemy);
+    this.syncMusic();
   }
   hideBossBar() {
     const bar = $("boss-bar");
-    if (bar) bar.classList.remove("is-active");
+    if (bar) { bar.classList.remove("is-active"); bar.setAttribute("aria-hidden", "true"); }
+    this.activeBoss = null;
+    this.syncMusic();
   }
   updateBossBar(forced) {
     const bar = $("boss-bar");
     if (!bar || !bar.classList.contains("is-active")) return;
-    const boss = forced || this.enemies.find(e => e.alive && e.isBoss);
+    let boss = forced || this.activeBoss;
+    if (!boss || !boss.alive) {
+      boss = this.enemies.find((e) => e.alive && e.isBoss) || null;
+      this.activeBoss = boss;
+    }
     if (!boss) { this.hideBossBar(); return; }
     const pct = clamp((boss.hp / boss.maxHp) * 100, 0, 100);
     const fill = $("boss-fill"); if (fill) fill.style.width = pct + "%";
     const txt = $("boss-hp-text"); if (txt) txt.textContent = Math.ceil(pct) + "%";
+    const name = $("boss-name"); if (name) name.textContent = boss.name || "БОСС";
   }
 
   showDamageFlash() {
+    if (this.settings && !this.settings.flashes) return;
     const el = $("damage-flash");
     if (!el) return;
     el.classList.remove("is-hit");
@@ -1431,24 +1081,92 @@ class Game {
     el.classList.add("is-hit");
   }
 
-  spawnFloatingText(x, y, z, text, hurt = false, xp = false) {
-    // Project 3D position to screen
+  spawnFloatingText(x, y, z, text, type = "dmg") {
+    if (!this.camera) return;
+    if (this.settings && !this.settings.damageNumbers && (type === "dmg" || type === "crit")) return;
+    if (this.floatCount > 42 && type !== "hurt" && type !== "big" && type !== "heal") return;
     const v = new THREE.Vector3(x, y, z);
     v.project(this.camera);
+    if (v.z > 1) return;
     const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
     const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    const layer = $("fx-layer");
+    if (!layer) return;
     const el = document.createElement("div");
-    el.className = "float-text" + (hurt ? " is-hurt" : xp ? " is-xp" : " is-crit");
+    const cls = { dmg: "", crit: " is-crit", hurt: " is-hurt", heal: " is-heal", xp: " is-xp", big: " is-big", coin: " is-coin", magnet: " is-magnet" };
+    el.className = "float-text" + (cls[type] ?? "");
     el.textContent = text;
     el.style.left = sx + "px";
     el.style.top = sy + "px";
-    el.style.setProperty("--dx", `${rand(-24,24)}px`);
-    el.style.setProperty("--dy", `${rand(-90,-55)}px`);
-    el.style.setProperty("--tilt", `${rand(-10,10)}deg`);
-    $("fx-layer")?.appendChild(el);
-    setTimeout(() => el.remove(), 900);
+    el.style.setProperty("--dx", `${rand(-24, 24)}px`);
+    el.style.setProperty("--dy", `${rand(-92, -56)}px`);
+    el.style.setProperty("--tilt", `${rand(-10, 10)}deg`);
+    layer.appendChild(el);
+    this.floatCount++;
+    setTimeout(() => { el.remove(); this.floatCount = Math.max(0, this.floatCount - 1); }, 860);
   }
+
+  /* ------------------------------ Камера и цикл ------------------------------ */
+  updateCamera(dt) {
+    const p = this.player;
+    if (!p) return;
+    const desired = new THREE.Vector3(p.pos.x + 14, 19, p.pos.z + 14);
+    this.camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
+    const look = new THREE.Vector3(p.pos.x, 1.2, p.pos.z);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * 2.2);
+      const s = this.shake * 0.55;
+      this.camera.position.x += (Math.random() - 0.5) * s;
+      this.camera.position.y += (Math.random() - 0.5) * s;
+      this.camera.position.z += (Math.random() - 0.5) * s;
+    }
+    this.camera.lookAt(look);
+    this.sun.position.set(p.pos.x + 18, 28, p.pos.z + 14);
+    this.sun.target.position.set(p.pos.x, 0, p.pos.z);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  updateMenuScene(dt) {
+    this.menuCamAngle += dt * 0.16;
+    const r = 25.5;
+    const cx = Math.cos(this.menuCamAngle) * r, cz = Math.sin(this.menuCamAngle) * r;
+    this.camera.position.set(cx, 16.5 + Math.sin(this.menuCamAngle * 0.6) * 1.2, cz);
+    this.camera.lookAt(0, 1.7, 0);
+    const p = this.player;
+    if (p && p.group) {
+      p.group.visible = true;
+      p.group.position.set(0, 0, 0);
+      p.group.rotation.y = Math.atan2(cx, cz);
+      const t = performance.now();
+      this.poseHero(p, dt, 0, t, true);
+    }
+    this.sun.position.set(18, 28, 14);
+    this.sun.target.position.set(0, 0, 0);
+    this.sun.target.updateMatrixWorld();
+    if (this.state === "forge") return;
+    this.updateEnemies(dt, true);
+    this.updatePickups(dt, true);
+    this.updateParticles(dt);
+    this.updateEffects(dt);
+  }
+
+  loop = () => {
+    requestAnimationFrame(this.loop);
+    const raw = this.clock.getDelta();
+    const dt = Math.min(raw, 0.05);
+    const ft = Math.min(raw, 0.25);
+    this._fpsFrames = (this._fpsFrames || 0) + 1;
+    this._fpsTime = (this._fpsTime || 0) + ft;
+    if (this._fpsTime >= 0.5) {
+      const fps = Math.round(this._fpsFrames / this._fpsTime);
+      this._fpsFrames = 0; this._fpsTime = 0;
+      if (this.settings && this.settings.fps) {
+        const el = $("fps-counter");
+        if (el) el.textContent = fps + " FPS";
+      }
+    }
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+  };
 }
 
-const game = new Game();
-game.init();
