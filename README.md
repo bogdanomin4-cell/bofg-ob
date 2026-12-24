@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="git.png" alt="BONKFELL" width="600">
+<img src="git.png" alt="BONKFELL" width="800">
 
 # BONKFELL — Громобой последнего мира
 <br>
