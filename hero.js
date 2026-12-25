@@ -1,5 +1,5 @@
-﻿/* ==========================================================================
-   BONKFELL вЂ” РѕР±СЉС‘РјРЅС‹Рµ РјРѕРґРµР»Рё РіРµСЂРѕРµРІ, СЂРёРі Рё В«Р¶РёРІР°СЏВ» Р°РЅРёРјР°С†РёСЏ СѓРґР°СЂРѕРІ
+/* ==========================================================================
+   BONKFELL — объёмные модели героев, риг и «живая» анимация ударов
    ========================================================================== */
 "use strict";
 
@@ -7,8 +7,8 @@ const heroEaseInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2,
 const heroSmooth = (t) => t * t * (3 - 2 * t);
 
 Object.assign(Game.prototype, {
-  /* РЎРѕР±РёСЂР°РµС‚ РјРѕРґРµР»СЊ РіРµСЂРѕСЏ: РіРѕР»РѕРІР°, С‚РѕСЂСЃ, СЂСѓРєРё-РїРёРІРѕС‚С‹, РЅРѕРіРё-РїРёРІРѕС‚С‹, РїР»Р°С‰ Рё РѕСЂСѓР¶РёРµ.
-     Р›РёС†Рѕ вЂ” РѕС‚РґРµР»СЊРЅР°СЏ С‚РµРєСЃС‚СѓСЂР° С‚РѕР»СЊРєРѕ РЅР° РїРµСЂРµРґРЅРµР№ РїР»Р°СЃС‚РёРЅРµ; СЂСѓРєРё, Р±РѕРєР° Рё Р·Р°С‚С‹Р»РѕРє РёСЃРїРѕР»СЊР·СѓСЋС‚ С‡РёСЃС‚СѓСЋ РєРѕР¶Сѓ. */
+  /* Собирает модель героя: голова, торс, руки-пивоты, ноги-пивоты, плащ и оружие.
+     Лицо — отдельная текстура только на передней пластине; руки, бока и затылок используют чистую кожу. */
   buildHeroModel(h) {
     const m = Assets.mat, g = Assets.geo;
     const group = new THREE.Group();
@@ -24,7 +24,7 @@ Object.assign(Game.prototype, {
 
     const part = (parent, mesh) => { parent.add(mesh); return mesh; };
 
-    /* --- РќРѕРіРё: РїРёРІРѕС‚ РІ Р±РµРґСЂРµ, СЃС‚СѓРїРЅРё РѕСЃС‚Р°СЋС‚СЃСЏ РЅР° Р·РµРјР»Рµ --- */
+    /* --- Ноги: пивот в бедре, ступни остаются на земле --- */
     const makeLeg = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(0.25 * side, 0.98, 0);
@@ -37,7 +37,7 @@ Object.assign(Game.prototype, {
     };
     const legL = makeLeg(-1), legR = makeLeg(1);
 
-    /* --- РўРѕСЂСЃ, РїРѕСЏСЃ, Р±СЂРѕРЅСЏ --- */
+    /* --- Торс, пояс, броня --- */
     const torso = part(rig, boxMesh(bodyMat, 1.0, 0.98, 0.66, 0, 1.48, 0));
     torso.receiveShadow = true;
     part(rig, boxMesh(m.belt, 1.05, 0.2, 0.72, 0, 0.98, 0));
@@ -50,14 +50,14 @@ Object.assign(Game.prototype, {
     const padR = part(rig, sphereMesh(accentMat, 0.3, 0.62, 1.9, 0, true));
     padR.scale.set(0.32, 0.24, 0.34);
 
-    /* --- РџР»Р°С‰ РЅР° РїРёРІРѕС‚Рµ Сѓ РїР»РµС‡ --- */
+    /* --- Плащ на пивоте у плеч --- */
     const capePivot = new THREE.Group();
     capePivot.position.set(0, 1.94, -0.35);
     rig.add(capePivot);
     part(capePivot, boxMesh(accentMat, 0.82, 0.98, 0.08, 0, -0.48, -0.03));
     part(capePivot, boxMesh(m.gold, 0.86, 0.09, 0.1, 0, -0.95, -0.03, false));
 
-    /* --- Р“РѕР»РѕРІР°: С‡РёСЃС‚Р°СЏ РєРѕР¶Р° + Р»РёС†Рѕ С‚РѕР»СЊРєРѕ СЃРїРµСЂРµРґРё --- */
+    /* --- Голова: чистая кожа + лицо только спереди --- */
     const headPivot = new THREE.Group();
     headPivot.position.set(0, 2.3, 0);
     rig.add(headPivot);
@@ -71,9 +71,9 @@ Object.assign(Game.prototype, {
     part(headPivot, boxMesh(hairMat, 0.76, 0.5, 0.16, 0, 0.08, -0.37));
     part(headPivot, boxMesh(hairMat, 0.7, 0.12, 0.1, 0, 0.29, 0.34, false));
 
-    /* --- РРЅРґРёРІРёРґСѓР°Р»СЊРЅС‹Рµ РґРµС‚Р°Р»Рё РіРµСЂРѕРµРІ --- */
+    /* --- Индивидуальные детали героев --- */
     if (h.id === "bjorn") {
-      // Р РѕРіР°С‚С‹Р№ С€Р»РµРј, РЅР°Р»РѕР±РЅРёРє Рё РіСѓСЃС‚Р°СЏ Р±РѕСЂРѕРґР°
+      // Рогатый шлем, налобник и густая борода
       part(headPivot, boxMesh(m.rock, 0.8, 0.3, 0.8, 0, 0.45, 0));
       part(headPivot, boxMesh(m.gold, 0.84, 0.1, 0.84, 0, 0.31, 0, false));
       part(headPivot, boxMesh(m.gold, 0.1, 0.34, 0.06, 0, 0.14, 0.36, false));
@@ -85,7 +85,7 @@ Object.assign(Game.prototype, {
       part(headPivot, boxMesh(hairMat, 0.58, 0.32, 0.16, 0, -0.43, 0.3));
       part(headPivot, boxMesh(hairMat, 0.36, 0.2, 0.14, 0, -0.65, 0.3));
     } else if (h.id === "skyla") {
-      // РҐРІРѕСЃС‚, С€Р°СЂС„ Рё РїРµСЂРѕ
+      // Хвост, шарф и перо
       const tail = part(headPivot, boxMesh(hairMat, 0.24, 0.72, 0.24, 0, 0.02, -0.56));
       tail.rotation.x = 0.32;
       part(headPivot, boxMesh(accentMat, 0.72, 0.18, 0.74, 0, -0.38, 0.02));
@@ -93,7 +93,7 @@ Object.assign(Game.prototype, {
       feather.rotation.z = -0.55;
       headPivot.add(feather);
     } else {
-      // Р”Р»РёРЅРЅС‹Рµ РІРѕР»РѕСЃС‹ Рё РґРёР°РґРµРјР° СЃ СЃР°РјРѕС†РІРµС‚РѕРј
+      // Длинные волосы и диадема с самоцветом
       part(headPivot, boxMesh(hairMat, 0.76, 0.72, 0.18, 0, -0.12, -0.37));
       const band = new THREE.Mesh(g.torusThick, m.gold);
       band.scale.setScalar(0.4);
@@ -106,7 +106,7 @@ Object.assign(Game.prototype, {
       headPivot.add(gem);
     }
 
-    /* --- Р СѓРєРё: РїРёРІРѕС‚ РІ РїР»РµС‡Рµ, РєРёСЃС‚Рё РёР· С‡РёСЃС‚РѕР№ РєРѕР¶Рё (Р±РµР· Р»РёС†!) --- */
+    /* --- Руки: пивот в плече, кисти из чистой кожи (без лиц!) --- */
     const makeArm = (side) => {
       const pivot = new THREE.Group();
       pivot.position.set(0.62 * side, 1.86, 0);
@@ -118,7 +118,7 @@ Object.assign(Game.prototype, {
     };
     const armL = makeArm(-1), armR = makeArm(1);
 
-    /* --- РћСЂСѓР¶РёРµ РєСЂРµРїРёС‚СЃСЏ Рє РєРёСЃС‚Рё РїСЂР°РІРѕР№ СЂСѓРєРё --- */
+    /* --- Оружие крепится к кисти правой руки --- */
     const toolMount = new THREE.Group();
     toolMount.position.set(0, -0.7, 0.03);
     armR.add(toolMount);
@@ -137,7 +137,7 @@ Object.assign(Game.prototype, {
     };
   },
 
-  /* РћСЂСѓР¶РёРµ СЃС‚СЂРѕРёС‚СЃСЏ РѕС‚ С…РІР°С‚Р° (0,0,0) Рё РЅР°РїСЂР°РІР»РµРЅРѕ РІРґРѕР»СЊ -Y вЂ” РєР°Рє РїСЂРѕРґРѕР»Р¶РµРЅРёРµ СЂСѓРєРё. */
+  /* Оружие строится от хвата (0,0,0) и направлено вдоль -Y — как продолжение руки. */
   buildHeroTool(h) {
     const m = Assets.mat, g = Assets.geo;
     const tool = new THREE.Group();
@@ -176,8 +176,8 @@ Object.assign(Game.prototype, {
     return tool;
   },
 
-  /* РџРѕР·Р° РіРµСЂРѕСЏ: С€Р°Рі, РЅР°РєР»РѕРЅ, РїР»Р°С‰, Р·Р°РјР°С… Рё В«Р¶РёРІРѕР№В» СѓРґР°СЂ РјРѕР»РѕС‚РѕРј.
-     Р¤Р°Р·С‹ СѓРґР°СЂР°: Р·Р°РјР°С… (0вЂ“24%) в†’ С…Р»С‘СЃС‚ (24вЂ“44%) в†’ РѕС‚РґР°С‡Р° (44вЂ“56%) в†’ РІРѕР·РІСЂР°С‚ (56вЂ“100%). */
+  /* Поза героя: шаг, наклон, плащ, замах и «живой» удар молотом.
+     Фазы удара: замах (0–24%) → хлёст (24–44%) → отдача (44–56%) → возврат (56–100%). */
     poseHero(p, dt, moving, nowMs, menuMode = false) {
     // --- KayKit GLB модель ---
     if (p.model && p.model.mixer) {

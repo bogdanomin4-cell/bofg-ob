@@ -3,6 +3,15 @@
    ========================================================================== */
 "use strict";
 
+// Фиксированный пул DOM-элементов для всплывающих цифр урона и «БОНК»:
+// создаётся один раз при старте, в бою только переиспользуется по кругу.
+const FLOAT_POOL_SIZE = 28;
+const FLOAT_LIFETIME = 0.86;
+const FLOAT_CLASS = {
+  dmg: "", crit: " is-crit", hurt: " is-hurt", heal: " is-heal", xp: " is-xp",
+  big: " is-big", coin: " is-coin", magnet: " is-magnet"
+};
+
 class Game {
   constructor() {
     this.canvas = $("game-canvas");
@@ -21,6 +30,11 @@ class Game {
     this.orbitGroup = null;
     this.orbitBlades = [];
     this.floatCount = 0;
+    this._floatEls = [];
+    this._floatNodes = null;
+    this._floatNext = 0;
+    this._floatLayer = null;
+    this._xpMergeCd = 0;
     this.enemySeq = 1;
     this.time = 0;
     this.score = 0;
@@ -39,7 +53,7 @@ class Game {
     this.upgradeChoices = [];
     this.upgradeSource = "level";
     this.pendingVictory = false;
-    this.endless = false;
+    this.isEndless = false;
     this.won = false;
     this.arenaRadius = ARENA_RADIUS;
     this.menuCamAngle = 0.7;
@@ -104,6 +118,7 @@ class Game {
       this.createScene();
       this.applySettings();
       this.buildWorld();
+      this.initFloatPool();
       this.bindInput();
       this.renderHeroPicks();
       this.resetRun(true);
@@ -554,7 +569,7 @@ class Game {
     this.showScreen(map[next] ?? null);
     if (next === "menu" || next === "forge" || next === "gameover" || next === "victory") {
       $("low-hp")?.classList.remove("is-low");
-      if (next === "menu") $("fx-layer").innerHTML = "";
+      if (next === "menu") this.resetFloatTexts();
     }
     this.syncMusic();
   }
@@ -579,7 +594,7 @@ class Game {
     this.upgradeChoices = [];
     this.upgradeSource = "level";
     this.pendingVictory = false;
-    this.endless = false;
+    this.isEndless = false;
     this.won = false;
     this.shake = 0;
     this.hitStop = 0;
@@ -599,7 +614,7 @@ class Game {
         if (!n.isMesh) return;
         const mats = Array.isArray(n.material) ? n.material : [n.material];
         for (const mat of mats) {
-          if (mat && !this.sharedMats.has(mat)) mat.dispose?.();
+          if (mat && !(mat.userData && mat.userData.fxPool) && !this.sharedMats.has(mat)) mat.dispose?.();
         }
       });
     };
@@ -607,7 +622,7 @@ class Game {
     for (const p of this.pickups) remove(p.mesh);
     for (const p of this.particles) remove(p.mesh);
     for (const pr of this.projectiles) remove(pr.group);
-    for (const fx of this.effects) remove(fx.mesh, true);
+    for (const fx of this.effects) this.removeEffect(fx);
     if (this.orbitGroup) remove(this.orbitGroup);
     if (this.player) remove(this.player.group, true);
     this.enemies = [];
@@ -620,13 +635,14 @@ class Game {
     this.orbitAngle = 0;
     this.player = null;
     this.activeBoss = null;
-    this.floatCount = 0;
+    this.resetFloatTexts();
+    this._xpMergeCd = 0;
     this.hudTimer = 0;
     this.hitStop = 0;
     this._sfxAt = {};
     this._pmats = {};
     const fx = $("fx-layer");
-    if (fx) fx.innerHTML = "";
+    if (fx) { while (fx.firstChild) fx.removeChild(fx.firstChild); }
     this.hideBossBar();
   }
 
@@ -895,17 +911,24 @@ class Game {
 
   victory() {
     if (this.state !== "playing") return;
+    const byLevel = !this.isEndless && this.player && this.player.level >= VICTORY_LEVEL;
     this.won = true;
     this.setState("victory");
     SFX.victory();
     const earned = this.bankRunCoins();
     const isNew = this.saveBest();
     const quip = $("victory-quip");
-    if (quip) quip.textContent = pick([
-      "Древний голем рассыпался в щебень. Легенда о твоём бонке переживёт века.",
-      "Арена очищена! Но где-то там уже собирается новая орда…",
-      "Три минуты чистой ярости — и ты стоишь на горе щебня."
-    ]);
+    if (quip) quip.textContent = byLevel
+      ? pick([
+        "Двадцать пятый уровень! Арена признала твоё мастерство. Легенда о твоём бонке переживёт века.",
+        "Двадцать пятый уровень! Орда расступается перед тобой, но где-то там уже собирается новая…",
+        "Двадцать пятый уровень! Вершина взята — но бесконечная орда только ждёт своего часа."
+      ])
+      : pick([
+        "Древний голем рассыпался в щебень. Легенда о твоём бонке переживёт века.",
+        "Арена очищена! Но где-то там уже собирается новая орда…",
+        "Три минуты чистой ярости — и ты стоишь на горе щебня."
+      ]);
     this.fillResult("victory", earned, isNew);
     this.updateMenuBest();
     this.updateHeroUI();
@@ -913,9 +936,10 @@ class Game {
 
   continueEndless() {
     if (this.state !== "victory") return;
-    this.endless = true;
+    this.isEndless = true;
     this.won = true;
     this.pendingVictory = false;
+    this.pendingLevelUps = 0;
     this.waveTimer = WAVE_TIME;
     this.spawnTimer = 1.2;
     this.bossTimer = ENDLESS_BOSS_INTERVAL;
@@ -985,7 +1009,7 @@ class Game {
     const timer = $("hud-timer"); if (timer) timer.textContent = fmtTime(this.time);
 
     const wave = $("wave-label");
-    if (wave) wave.textContent = this.endless ? `ВОЛНА ${this.wave} • БЕСКОНЕЧНО` : `ВОЛНА ${Math.min(this.wave, MAX_WAVES)} / ${MAX_WAVES}`;
+    if (wave) wave.textContent = this.isEndless ? `ВОЛНА ${this.wave} • БЕСКОНЕЧНО` : `ВОЛНА ${Math.min(this.wave, MAX_WAVES)} / ${MAX_WAVES}`;
 
     const goal = $("hud-goal");
     if (goal) {
@@ -994,7 +1018,7 @@ class Game {
       if (this.activeBoss && this.activeBoss.alive) {
         text = `БОСС: ${this.activeBoss.name}`;
         danger = true;
-      } else if (this.endless) {
+      } else if (this.isEndless) {
         text = "БЕСКОНЕЧНЫЙ РЕЖИМ";
       } else if (this.time < RUN_DURATION) {
         text = `ДО ФИНАЛА ${fmtTime(RUN_DURATION - this.time)}`;
@@ -1006,6 +1030,9 @@ class Game {
       goal.textContent = text;
       goal.classList.toggle("is-danger", danger);
     }
+
+    // Полоска HP босса всегда синхронизируется с активным экземпляром босса.
+    this.updateBossBar();
 
     const low = $("low-hp");
     if (low) low.classList.toggle("is-low", (!this.settings || this.settings.flashes) && hpPct < 28 && this.state === "playing");
@@ -1042,31 +1069,34 @@ class Game {
   }
 
   showBossBar(enemy) {
+    if (!enemy || !enemy.isBoss || !enemy.alive) return;
+    this.activeBoss = enemy;
     const bar = $("boss-bar");
     if (!bar) return;
-    this.activeBoss = enemy;
     bar.classList.add("is-active");
     bar.setAttribute("aria-hidden", "false");
     const name = $("boss-name"); if (name) name.textContent = enemy.name || "БОСС";
-    this.updateBossBar(enemy);
+    this.updateBossBar();
     this.syncMusic();
   }
   hideBossBar() {
     const bar = $("boss-bar");
     if (bar) { bar.classList.remove("is-active"); bar.setAttribute("aria-hidden", "true"); }
+    const fill = $("boss-fill"); if (fill) fill.style.width = "0%";
+    const txt = $("boss-hp-text"); if (txt) txt.textContent = "0%";
     this.activeBoss = null;
     this.syncMusic();
   }
-  updateBossBar(forced) {
+  updateBossBar() {
     const bar = $("boss-bar");
     if (!bar || !bar.classList.contains("is-active")) return;
-    let boss = forced || this.activeBoss;
-    if (!boss || !boss.alive) {
-      boss = this.enemies.find((e) => e.alive && e.isBoss) || null;
-      this.activeBoss = boss;
+    // Жёсткая привязка: только конкретный активный босс, без переключения на мобов.
+    const boss = this.activeBoss;
+    if (!boss || !boss.isBoss || !boss.alive || !(boss.maxHp > 0)) {
+      this.hideBossBar();
+      return;
     }
-    if (!boss) { this.hideBossBar(); return; }
-    const pct = clamp((boss.hp / boss.maxHp) * 100, 0, 100);
+    const pct = Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100));
     const fill = $("boss-fill"); if (fill) fill.style.width = pct + "%";
     const txt = $("boss-hp-text"); if (txt) txt.textContent = Math.ceil(pct) + "%";
     const name = $("boss-name"); if (name) name.textContent = boss.name || "БОСС";
@@ -1081,44 +1111,123 @@ class Game {
     el.classList.add("is-hit");
   }
 
+  /* Фиксированный пул всплывающего текста: 28 элементов создаются один раз при старте. */
+  initFloatPool() {
+    if (this._floatNodes) return;
+    const nodes = [];
+    for (let i = 0; i < FLOAT_POOL_SIZE; i++) {
+      const el = document.createElement("div");
+      el.className = "float-text";
+      el.style.display = "none";
+      el.setAttribute("aria-hidden", "true");
+      el._floatLife = 0;
+      el._floatActive = false;
+      el._floatAlt = false;
+      nodes.push(el);
+    }
+    this._floatNodes = nodes;
+    this._floatEls = [];
+    this._floatNext = 0;
+    this._floatLayer = $("fx-layer");
+  }
+
+  resetFloatTexts() {
+    const nodes = this._floatNodes;
+    if (!nodes) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      el._floatLife = 0;
+      el._floatActive = false;
+      el._floatAlt = false;
+      el.style.display = "none";
+      el.className = "float-text";
+      el.textContent = "";
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }
+    if (this._floatEls) this._floatEls.length = 0;
+    this._floatNext = 0;
+    this.floatCount = 0;
+  }
+
+  // Освобождение узлов по таймеру жизни (вместо setTimeout на каждый хит).
+  updateFloatingTexts(dt) {
+    const active = this._floatEls;
+    if (!active || !active.length) return;
+    for (let i = active.length - 1; i >= 0; i--) {
+      const el = active[i];
+      el._floatLife -= dt;
+      if (el._floatLife > 0) continue;
+      el._floatLife = 0;
+      el._floatActive = false;
+      el.style.display = "none";
+      active[i] = active[active.length - 1];
+      active.pop();
+    }
+    this.floatCount = active.length;
+  }
+
   spawnFloatingText(x, y, z, text, type = "dmg") {
     if (!this.camera) return;
     if (this.settings && !this.settings.damageNumbers && (type === "dmg" || type === "crit")) return;
     if (this.floatCount > 42 && type !== "hurt" && type !== "big" && type !== "heal") return;
-    const v = new THREE.Vector3(x, y, z);
+    // Лимит цифр за кадр: при AoE-ударе по толпе не создаём десятки элементов разом.
+    // Важные сообщения (БОНК, урон игроку, лечение) показываются всегда.
+    const priority = type === "big" || type === "hurt" || type === "heal";
+    if (!priority && this._frameTextBudget !== undefined) {
+      if (this._frameTextBudget <= 0) return;
+      this._frameTextBudget--;
+    }
+    const v = this._floatProj || (this._floatProj = new THREE.Vector3());
+    v.set(x, y, z);
     v.project(this.camera);
     if (v.z > 1) return;
     const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
     const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
-    const layer = $("fx-layer");
+    const layer = this._floatLayer || (this._floatLayer = $("fx-layer"));
     if (!layer) return;
-    const el = document.createElement("div");
-    const cls = { dmg: "", crit: " is-crit", hurt: " is-hurt", heal: " is-heal", xp: " is-xp", big: " is-big", coin: " is-coin", magnet: " is-magnet" };
-    el.className = "float-text" + (cls[type] ?? "");
+    // Берём следующий готовый узел пула по кругу — без createElement/append-мусора.
+    const nodes = this._floatNodes || (this.initFloatPool(), this._floatNodes);
+    if (!nodes || !nodes.length) return;
+    const el = nodes[this._floatNext];
+    this._floatNext = (this._floatNext + 1) % nodes.length;
+    const wasActive = el._floatActive === true;
+    el._floatAlt = !el._floatAlt;
+    el.className = "float-text" + (el._floatAlt ? " alt" : "") + (FLOAT_CLASS[type] || "");
     el.textContent = text;
     el.style.left = sx + "px";
     el.style.top = sy + "px";
     el.style.setProperty("--dx", `${rand(-24, 24)}px`);
     el.style.setProperty("--dy", `${rand(-92, -56)}px`);
     el.style.setProperty("--tilt", `${rand(-10, 10)}deg`);
-    layer.appendChild(el);
-    this.floatCount++;
-    setTimeout(() => { el.remove(); this.floatCount = Math.max(0, this.floatCount - 1); }, 860);
+    el.style.display = "block";
+    if (el.parentNode !== layer) layer.appendChild(el);
+    el._floatLife = FLOAT_LIFETIME;
+    if (!wasActive) {
+      el._floatActive = true;
+      this._floatEls.push(el);
+    }
+    this.floatCount = this._floatEls.length;
   }
 
   /* ------------------------------ Камера и цикл ------------------------------ */
   updateCamera(dt) {
     const p = this.player;
     if (!p) return;
-    const desired = new THREE.Vector3(p.pos.x + 14, 19, p.pos.z + 14);
+    const desired = this._camDesired || (this._camDesired = new THREE.Vector3());
+    const look = this._camLook || (this._camLook = new THREE.Vector3());
+    desired.set(p.pos.x + 14, 19, p.pos.z + 14);
     this.camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
-    const look = new THREE.Vector3(p.pos.x, 1.2, p.pos.z);
+    look.set(p.pos.x, 1.2, p.pos.z);
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * 2.2);
-      const s = this.shake * 0.55;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
-      this.camera.position.z += (Math.random() - 0.5) * s;
+      this._shakeT = (this._shakeT || 0) + dt;
+      const s = this.shake * 0.4;
+      const t = this._shakeT;
+      // Плавная синусоидальная тряска вместо покадрового random-джиттера.
+      this.camera.position.x += Math.sin(t * 47) * s * 0.55 + Math.sin(t * 31 + 1.7) * s * 0.25;
+      this.camera.position.y += Math.sin(t * 53 + 0.9) * s * 0.45;
+      this.camera.position.z += Math.cos(t * 41 + 2.3) * s * 0.55 + Math.sin(t * 29 + 0.4) * s * 0.25;
+      if (this.shake <= 0) this._shakeT = 0;
     }
     this.camera.lookAt(look);
     this.sun.position.set(p.pos.x + 18, 28, p.pos.z + 14);
@@ -1169,4 +1278,11 @@ class Game {
     this.renderer.render(this.scene, this.camera);
   };
 }
+
+// Обратная совместимость: старое имя флага бесконечного режима.
+Object.defineProperty(Game.prototype, "endless", {
+  get() { return !!this.isEndless; },
+  set(v) { this.isEndless = !!v; },
+  configurable: true
+});
 

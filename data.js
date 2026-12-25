@@ -18,6 +18,7 @@ const ARENA_RADIUS = 34;
 const RUN_DURATION = 180;
 const WAVE_TIME = 20;
 const MAX_WAVES = 9;
+const VICTORY_LEVEL = 25;
 const BOSS_TIMES = [55, 115, 175];
 const ENDLESS_BOSS_INTERVAL = 75;
 const MAX_ENEMIES = 110;
@@ -150,7 +151,7 @@ const metaCost = (def, lvl) => Math.round((def.baseCost * Math.pow(def.costMul, 
 const ENEMY_DEFS = {
   slime: { type: "slime", name: "Слизень", hp: 18, speed: 2.8, radius: 0.72, dmg: 8, xp: 2, score: 12, scale: 0.95, hover: 0, color: "#72d65a" },
   skeleton: { type: "skeleton", name: "Скелет", hp: 36, speed: 2.35, radius: 0.8, dmg: 10, xp: 3, score: 18, scale: 1.0, hover: 0, color: "#d8d3c8" },
-  bat: { type: "bat", name: "Летун", hp: 14, speed: 4.2, radius: 0.6, dmg: 7, xp: 2, score: 15, scale: 0.9, hover: 1.05, color: "#a070ff" },
+  bat: { type: "bat", name: "Летун", hp: 14, speed: 4.2, radius: 0.6, dmg: 7, xp: 2, score: 15, scale: 0.9, hover: 0, color: "#a070ff" },
   golem: { type: "golem", name: "Голем", hp: 170, speed: 1.45, radius: 0.95, dmg: 18, xp: 12, score: 90, scale: 1.45, hover: 0, color: "#8a8f98" }
 };
 

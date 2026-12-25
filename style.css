@@ -171,6 +171,13 @@ kbd {
   16% { opacity: 1; transform: translate(-50%, -80%) scale(1.18) rotate(var(--tilt, 0deg)); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, -85px))) scale(0.92) rotate(var(--tilt, 0deg)); }
 }
+/* Дубликат анимации для перезапуска на переиспользуемом DOM-узле без reflow. */
+@keyframes floatUpAlt {
+  0% { opacity: 0; transform: translate(-50%, -30%) scale(0.55) rotate(var(--tilt, 0deg)); }
+  16% { opacity: 1; transform: translate(-50%, -80%) scale(1.18) rotate(var(--tilt, 0deg)); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, -85px))) scale(0.92) rotate(var(--tilt, 0deg)); }
+}
+.float-text.alt { animation-name: floatUpAlt; }
 
 /* ---------- HUD ---------- */
 

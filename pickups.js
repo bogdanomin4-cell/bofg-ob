@@ -40,12 +40,12 @@ Object.assign(Game.prototype, {
 
     // Волны по 20 секунд
     const rawWave = Math.floor(this.time / WAVE_TIME) + 1;
-    const wave = this.endless ? rawWave : Math.min(rawWave, MAX_WAVES);
+    const wave = this.isEndless ? rawWave : Math.min(rawWave, MAX_WAVES);
     if (wave !== this.wave) {
       const prev = this.wave;
       this.wave = wave;
       if (wave > prev) {
-        if (this.endless) this.showBanner("ВОЛНА", String(wave), "Бесконечная орда не кончается…");
+        if (this.isEndless) this.showBanner("ВОЛНА", String(wave), "Бесконечная орда не кончается…");
         else this.showBanner("ВОЛНА", String(wave), WAVE_TAUNTS[wave] || "Держись!");
         SFX.tone(440, 0.14, "triangle", 0.045, 660);
       }
@@ -55,7 +55,7 @@ Object.assign(Game.prototype, {
     if (this.bossTimer > 0) {
       this.bossTimer -= dt;
       if (this.bossTimer <= 0) {
-        if (this.endless) this.spawnBoss(this.bossCount);
+        if (this.isEndless) this.spawnBoss(this.bossCount);
         else if (this.nextBossIndex < BOSSES.length) this.spawnBoss(this.nextBossIndex);
         else this.bossTimer = -1;
       }
@@ -155,7 +155,7 @@ Object.assign(Game.prototype, {
       // phase — фаза покачивания, age — реальный возраст предмета, ttl — срок жизни на арене.
       age: 0, phase: rand(0, 6), ttl: (decorative || kind === "chest") ? 0 : rand(5, 10),
       baseScale: mesh.scale.clone(),
-      dead: false, magnetized: false, speed: 0, baseY, decorative
+      dead: false, removed: false, magnetized: false, speed: 0, baseY, decorative
     };
     this.pickups.push(pk);
     return pk;
@@ -194,6 +194,31 @@ Object.assign(Game.prototype, {
     }
   },
 
+  /* Гарантированно убирает меш предмета (и все дочерние элементы) со сцены.
+     Материалы и геометрии из Assets общие для всех предметов — их не трогаем;
+     собственные материалы (если появятся) освобождаем. */
+  removePickup(pk) {
+    if (!pk) return;
+    pk.dead = true;
+    if (pk.removed) return;
+    pk.removed = true;
+    const mesh = pk.mesh;
+    if (!mesh) return;
+    if (mesh.parent) mesh.parent.remove(mesh);
+    this.scene.remove(mesh);
+    mesh.visible = false;
+    const sharedMats = this.sharedMats;
+    mesh.traverse((n) => {
+      if (!n) return;
+      const mat = n.material;
+      if (!mat) return;
+      const list = Array.isArray(mat) ? mat : [mat];
+      for (const m of list) {
+        if (m && (!sharedMats || !sharedMats.has(m)) && m.dispose) m.dispose();
+      }
+    });
+  },
+
   collectPickup(pk) {
     const p = this.player;
     if (pk.kind === "coin") {
@@ -220,12 +245,28 @@ Object.assign(Game.prototype, {
     }
   },
 
+  scaleXpPickup(pk) {
+    // Крупный кристалл за объединённый опыт: меняем baseScale, иначе updatePickups
+    // каждый кадр сбрасывает масштаб к исходному.
+    const s = clamp(0.72 + (pk.value || 1) * 0.06, 0.72, 1.9);
+    if (pk.baseScale) {
+      if (!pk.origScale) pk.origScale = pk.baseScale.clone();
+      pk.baseScale.copy(pk.origScale).multiplyScalar(s);
+      pk.mesh.scale.copy(pk.baseScale);
+    } else {
+      pk.mesh.scale.setScalar(s);
+    }
+  },
+
   mergeXpPickups() {
-    // Оптимизация: если кристаллов слишком много, объединяем близкие в один крупный.
+    // Оптимизация: если кристаллов слишком много, объединяем близкие в один крупный,
+    // а лишние (самые дальние) сливаем в ближайшие с суммированием ценности XP.
     const arr = this.pickups;
     let xpCount = 0;
-    for (let i = 0; i < arr.length; i++) if (arr[i].kind === "xp" && !arr[i].dead) xpCount++;
+    for (let i = 0; i < arr.length; i++) if (arr[i].kind === "xp" && !arr[i].dead && !arr[i].magnetized) xpCount++;
     if (xpCount <= 60) return;
+
+    // 1) Близкие кристаллы в пределах одной ячейки сливаются в один.
     const cell = 2.2;
     const map = new Map();
     for (const pk of arr) {
@@ -235,16 +276,46 @@ Object.assign(Game.prototype, {
       if (!b) { b = { keep: pk, value: 0, count: 0 }; map.set(k, b); }
       b.value += (pk.value || 1);
       b.count++;
-      if (pk !== b.keep) pk.dead = true;
+      if (pk !== b.keep) this.removePickup(pk);
     }
+    const alive = [];
     for (const b of map.values()) {
-      if (b.count <= 1) continue;
-      b.keep.value = b.value;
-      b.keep.age = 0; // даём игроку время забрать объединённый кристалл
-      b.keep.ttl = Math.max(b.keep.ttl || 0, 8);
-      const s = clamp(0.72 + b.value * 0.06, 0.72, 1.8);
-      if (b.keep.baseScale) b.keep.mesh.scale.copy(b.keep.baseScale).multiplyScalar(s);
-      else b.keep.mesh.scale.setScalar(s);
+      if (b.count > 1) {
+        b.keep.value = b.value;
+        b.keep.age = 0; // даём игроку время забрать объединённый кристалл
+        b.keep.ttl = Math.max(b.keep.ttl || 0, 8);
+        this.scaleXpPickup(b.keep);
+      }
+      if (!b.keep.dead) alive.push(b.keep);
+    }
+
+    // 2) Если кристаллов всё ещё больше 60 — оставляем 45 ближайших к игроку,
+    //    остальные (самые старые/дальние) удаляем, передавая их XP ближайшему кристаллу.
+    const KEEP = 45;
+    if (alive.length > 60) {
+      const px = this.player ? this.player.pos.x : 0;
+      const pz = this.player ? this.player.pos.z : 0;
+      alive.sort((a, b) => {
+        const da = (a.pos.x - px) * (a.pos.x - px) + (a.pos.z - pz) * (a.pos.z - pz);
+        const db = (b.pos.x - px) * (b.pos.x - px) + (b.pos.z - pz) * (b.pos.z - pz);
+        return da - db;
+      });
+      const leaders = alive.slice(0, KEEP);
+      for (let i = KEEP; i < alive.length; i++) {
+        const pk = alive[i];
+        let best = leaders[0], bestD = Infinity;
+        for (let j = 0; j < leaders.length; j++) {
+          const L = leaders[j];
+          const dx = L.pos.x - pk.pos.x, dz = L.pos.z - pk.pos.z;
+          const d = dx * dx + dz * dz;
+          if (d < bestD) { bestD = d; best = L; }
+        }
+        best.value += (pk.value || 1);
+        best.age = 0;
+        best.ttl = Math.max(best.ttl || 0, 8);
+        this.scaleXpPickup(best);
+        this.removePickup(pk);
+      }
     }
   },
 
@@ -252,11 +323,18 @@ Object.assign(Game.prototype, {
     const now = performance.now() * 0.001;
     const p = this.player;
     const arr = this.pickups;
-    if (!menuMode) this.mergeXpPickups();
+    if (!menuMode) {
+      // Слияние кристаллов запускаем не каждый кадр, а раз в 0.25 c — меньше фризов.
+      this._xpMergeCd = (this._xpMergeCd || 0) - dt;
+      if (this._xpMergeCd <= 0) {
+        this._xpMergeCd = 0.25;
+        this.mergeXpPickups();
+      }
+    }
     for (let i = arr.length - 1; i >= 0; i--) {
       const pk = arr[i];
       if (pk.dead) {
-        this.scene.remove(pk.mesh);
+        this.removePickup(pk);
         arr.splice(i, 1);
         continue;
       }
@@ -277,7 +355,8 @@ Object.assign(Game.prototype, {
         mesh.rotation.y = Math.sin(now * 0.9) * 0.25;
         // Увеличенный радиус: сундук срабатывает сразу при касании.
         if (d < 3.2) {
-          pk.dead = true;
+          this.removePickup(pk);
+          arr.splice(i, 1);
           this.openChest(pk);
           if (this.state !== "playing") return;
         }
@@ -294,12 +373,14 @@ Object.assign(Game.prototype, {
         pk.speed = Math.min(34, pk.speed + dt * 46);
         const step = pk.speed * dt;
         if (d <= step + 0.55) {
+          // Сначала гарантированно убираем меш со сцены и из массива, затем начисляем награду:
+          // даже если откроется экран уровня или предмет исчезнет в тот же кадр — «призраков» не останется.
+          this.removePickup(pk);
+          arr.splice(i, 1);
           if (pk.kind === "xp") {
-            pk.dead = true;
             this.gainXp(pk.value);
             if (this.state !== "playing") return;
           } else {
-            pk.dead = true;
             this.collectPickup(pk);
           }
           continue;
@@ -313,8 +394,7 @@ Object.assign(Game.prototype, {
         if (pk.ttl > 0) {
           const rem = pk.ttl - pk.age;
           if (rem <= 0) {
-            pk.dead = true;
-            this.scene.remove(mesh);
+            this.removePickup(pk);
             arr.splice(i, 1);
             const col = pk.kind === "xp" ? 0x7df0ff : pk.kind === "coin" ? 0xffc857 : pk.kind === "heart" ? 0xff5c7a : 0x62e9ff;
             this.burst(pk.pos.x, pk.baseY, pk.pos.z, col, 3, { speed: 1.8, up: 2.2, size: 0.1, life: 0.3, gravity: 6 });
@@ -336,6 +416,24 @@ Object.assign(Game.prototype, {
         else mesh.rotation.y += dt * 1.0;
       }
     }
-    if (arr.some((pk) => pk.dead)) this.pickups = arr.filter((pk) => !pk.dead);
+    // Страховка: любой помеченный мёртвым предмет обязательно убираем со сцены,
+    // а не просто выкидываем из массива (иначе меш навсегда остаётся «призраком»).
+    // Компактим на месте — без arr.some/filter и нового массива каждый кадр.
+    let hasDead = false;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i].dead) { hasDead = true; break; }
+    }
+    if (hasDead) {
+      for (let i = 0; i < arr.length; i++) {
+        const pk = arr[i];
+        if (pk.dead) { this.removePickup(pk); }
+      }
+      let w = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const pk = arr[i];
+        if (!pk.dead) arr[w++] = pk;
+      }
+      arr.length = w;
+    }
   }
 });

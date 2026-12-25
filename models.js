@@ -1,6 +1,9 @@
 /* BONKFELL — загрузка KayKit GLB моделей и простая "физика" сущностей. */
 "use strict";
 
+// Общий пустой объект опций для горячих вызовов без настроек (не создаём `{}` каждый кадр).
+const _noModelOpts = {};
+
 const MODEL_ASSETS = {
   barbarian: "assets/kaykit/Barbarian.glb",
   rogue: "assets/kaykit/Rogue.glb",
@@ -29,10 +32,14 @@ function cloneSkinned(source) {
     const src = srcSkinned[i], dst = dstSkinned[i];
     const bones = src.skeleton.bones.map((b) => boneMap.get(b) || b);
     dst.bind(new THREE.Skeleton(bones, src.skeleton.boneInverses.map((m) => m.clone())), dst.matrixWorld);
-    // отдельный материал, чтобы вспышка урона не красила всех
-    if (Array.isArray(dst.material)) dst.material = dst.material.map((m) => m.clone());
-    else if (dst.material) dst.material = dst.material.clone();
   }
+  // Отдельный материал для каждого меша клона (включая нескиннинговые шляпы, капюшоны и плащи),
+  // чтобы тинт и вспышка урона одного врага не красили остальных врагов того же типа.
+  clone.traverse((n) => {
+    if (!n.isMesh || !n.material) return;
+    if (Array.isArray(n.material)) n.material = n.material.map((m) => m.clone());
+    else n.material = n.material.clone();
+  });
   return clone;
 }
 
@@ -104,7 +111,7 @@ Object.assign(Game.prototype, {
     return this.modelsPromise;
   },
 
-  makeCharacterModel(key, opts = {}) {
+  makeCharacterModel(key, opts = _noModelOpts) {
     const tpl = this.modelTemplates && this.modelTemplates[key];
     if (!tpl || !tpl.scene) return null;
     const root = cloneSkinned(tpl.scene);
@@ -170,11 +177,23 @@ Object.assign(Game.prototype, {
     const handL = findBone(root, "handslotl") || findBone(root, "handslot.l") || findBone(root, "handl") || findBone(root, "hand.l") || findBoneLike(root, ["handslotl", "handslot.l", "handl", "hand.l", "left_hand", "lefthand"]);
     const head = findBone(root, "head") || findBoneLike(root, ["head"]);
     const armR = findBone(root, "upperarmr") || findBone(root, "upperarm.r") || findBoneLike(root, ["upperarmr", "upperarm.r", "upper_arm.r"]);
+    const armL = findBone(root, "upperarml") || findBone(root, "upperarm.l") || findBoneLike(root, ["upperarml", "upperarm.l", "upper_arm.l"]);
+    // Кости ног нужны для процедурной анимации ходьбы наземных монстров.
+    const legUL = findBone(root, "upperlegl") || findBone(root, "upperleg.l") || findBoneLike(root, ["upperlegl", "upperleg.l"]);
+    const legUR = findBone(root, "upperlegr") || findBone(root, "upperleg.r") || findBoneLike(root, ["upperlegr", "upperleg.r"]);
+    const legLL = findBone(root, "lowerlegl") || findBone(root, "lowerleg.l") || findBoneLike(root, ["lowerlegl", "lowerleg.l"]);
+    const legLR = findBone(root, "lowerlegr") || findBone(root, "lowerleg.r") || findBoneLike(root, ["lowerlegr", "lowerleg.r"]);
+    const hips = findBone(root, "hips") || findBoneLike(root, ["hips"]);
+    const spine = findBone(root, "spine") || findBoneLike(root, ["spine"]);
 
-    return { root, mixer, actions, flashMats, handR, handL, head, armR, current: actions.idle ? "idle" : "walk" };
+    return {
+      root, mixer, actions, flashMats, handR, handL, head, armR, armL,
+      legUL, legUR, legLL, legLR, hips, spine,
+      current: actions.idle ? "idle" : "walk"
+    };
   },
 
-  playModelAnim(model, name, fade = 0.18, opts = {}) {
+  playModelAnim(model, name, fade = 0.18, opts = _noModelOpts) {
     if (!model || !model.actions) return null;
     const next = model.actions[name];
     if (!next) return null;
@@ -210,7 +229,7 @@ Object.assign(Game.prototype, {
   },
 
   /* ------------------------------ Физика (простая, аркадная) ------------------------------ */
-  applyPhysicsStep(entity, dt, opts = {}) {
+  applyPhysicsStep(entity, dt, opts = _noModelOpts) {
     // Вертикальная физика (прыжок/подброс)
     const groundY = opts.groundY || 0;
     const gravity = opts.gravity ?? 34;
@@ -233,29 +252,30 @@ Object.assign(Game.prototype, {
       for (let j = i + 1; j < arr.length; j++) {
         const b = arr[j]; if (!b.alive) continue;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-        let d = Math.hypot(dx, dz);
         const minD = (a.radius || 0.5) + (b.radius || 0.5) * 0.55;
-        if (d < 0.0001) { d = 0.0001; }
-        if (d < minD) {
-          const push = (minD - d) * 0.35;
-          const nx = dx / d, nz = dz / d;
-          const am = a.isBoss ? 0.05 : 1;
-          const bm = b.isBoss ? 0.05 : 1;
-          a.pos.x -= nx * push * am; a.pos.z -= nz * push * am;
-          b.pos.x += nx * push * bm; b.pos.z += nz * push * bm;
-        }
+        const d2 = dx * dx + dz * dz;
+        // Сначала отсекаем несоприкасающиеся пары без sqrt.
+        if (d2 >= minD * minD) continue;
+        let d = Math.sqrt(d2);
+        if (d < 0.0001) d = 0.0001;
+        const push = (minD - d) * 0.35;
+        const nx = dx / d, nz = dz / d;
+        const am = a.isBoss ? 0.05 : 1;
+        const bm = b.isBoss ? 0.05 : 1;
+        a.pos.x -= nx * push * am; a.pos.z -= nz * push * am;
+        b.pos.x += nx * push * bm; b.pos.z += nz * push * bm;
       }
       if (p && p.alive) {
         const dx = a.pos.x - p.pos.x, dz = a.pos.z - p.pos.z;
-        let d = Math.hypot(dx, dz);
         const minD = (a.radius || 0.5) + (p.radius || 0.6);
-        if (d > 0.0001 && d < minD) {
-          const push = (minD - d);
-          const nx = dx / d, nz = dz / d;
-          if (!a.isBoss) { a.pos.x += nx * push * 0.65; a.pos.z += nz * push * 0.65; }
-          // героя слегка толкаем тоже (ощущение массы)
-          p.pos.x -= nx * push * 0.12; p.pos.z -= nz * push * 0.12;
-        }
+        const d2 = dx * dx + dz * dz;
+        if (d2 <= 1e-8 || d2 >= minD * minD) continue;
+        const d = Math.sqrt(d2);
+        const push = (minD - d);
+        const nx = dx / d, nz = dz / d;
+        if (!a.isBoss) { a.pos.x += nx * push * 0.65; a.pos.z += nz * push * 0.65; }
+        // героя слегка толкаем тоже (ощущение массы)
+        p.pos.x -= nx * push * 0.12; p.pos.z -= nz * push * 0.12;
       }
     }
   },

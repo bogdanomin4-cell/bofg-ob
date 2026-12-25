@@ -1,12 +1,20 @@
 /* ==========================================================================
-   BONKFELL вЂ” РІСЂР°РіРё, Р±РѕСЃСЃС‹ Рё РёС… РР
+   BONKFELL — враги, боссы и их ИИ
    ========================================================================== */
 "use strict";
 
+// Временные объекты для процедурной поверх-анимации конечностей GLB-моделей.
+const _batEuler = new THREE.Euler();
+const _batQuat = new THREE.Quaternion();
+const _enemyTint = new THREE.Color();
+const _spawnProj = new THREE.Vector3();
+const _noEnemyOpts = {};
+const _popLandBurstOpts = { speed: 2.6, up: 2.4, size: 0.13, life: 0.3, gravity: 20 };
+
 const BOSSES = [
-  { name: "РљРћР РћР›Р¬ РЎР›РР—РќР•Р™", title: "Р’Р›РђР”Р«РљРђ РўРћРџР", kind: "slime", hp: 620, speed: 2.7, radius: 1.9, dmg: 20, xp: 55, score: 900, scale: 2.55, slamRadius: 4.2, summonKind: "slime", summonCount: 4, color: 0x72d65a },
-  { name: "Р–РќР•Р¦ Р”РЈРЁ", title: "РљРћРЎРўРЇРќРћР™ РљРћР РћР›Р¬", kind: "skeleton", hp: 800, speed: 3.0, radius: 1.7, dmg: 23, xp: 70, score: 1200, scale: 2.25, slamRadius: 4.6, summonKind: "bat", summonCount: 5, color: 0xb59cff },
-  { name: "Р”Р Р•Р’РќРР™ Р“РћР›Р•Рњ", title: "РџРћРЎР›Р•Р”РќРР™ РЎРўР РђР– РђР Р•РќР«", kind: "golem", hp: 1280, speed: 1.9, radius: 2.3, dmg: 27, xp: 100, score: 2200, scale: 2.95, slamRadius: 5.2, summonKind: "skeleton", summonCount: 4, color: 0xffc857, final: true }
+  { name: "КОРОЛЬ СЛИЗНЕЙ", title: "ВЛАДЫКА ТОПИ", kind: "slime", hp: 620, speed: 2.7, radius: 1.9, dmg: 20, xp: 55, score: 900, scale: 2.55, slamRadius: 4.2, summonKind: "slime", summonCount: 4, color: 0x72d65a },
+  { name: "ЖНЕЦ ДУШ", title: "КОСТЯНОЙ КОРОЛЬ", kind: "skeleton", hp: 800, speed: 3.0, radius: 1.7, dmg: 23, xp: 70, score: 1200, scale: 2.25, slamRadius: 4.6, summonKind: "bat", summonCount: 5, color: 0xb59cff },
+  { name: "ДРЕВНИЙ ГОЛЕМ", title: "ПОСЛЕДНИЙ СТРАЖ АРЕНЫ", kind: "golem", hp: 1280, speed: 1.9, radius: 2.3, dmg: 27, xp: 100, score: 2200, scale: 2.95, slamRadius: 5.2, summonKind: "skeleton", summonCount: 4, color: 0xffc857, final: true }
 ];
 
 function lerpAngle(a, b, t) {
@@ -24,7 +32,7 @@ function limbGroup(mat, w, h, d, x, y, z, shadow = false) {
 }
 
 Object.assign(Game.prototype, {
-  /* ------------------------------ РњРѕРґРµР»Рё РІСЂР°РіРѕРІ ------------------------------ */
+  /* ------------------------------ Модели врагов ------------------------------ */
   buildEnemyMesh(type) {
     const m = Assets.mat;
     const group = new THREE.Group();
@@ -68,22 +76,30 @@ Object.assign(Game.prototype, {
       group.add(torso, rib1, rib2, pelvis, head, legL, legR, armL, armR);
       parts.head = head; parts.legL = legL; parts.legR = legR; parts.armL = armL; parts.armR = armR;
     } else if (type === "bat") {
-      const body = sphereMesh(m.bat, 0.36, 0, 0, 0, true);
+      // Наземный сине-фиолетовый монстр: тело приподнято над землёй, есть ноги для шага.
+      const bg = new THREE.Group();
+      const body = sphereMesh(m.bat, 0.36, 0, 0.66, 0, true);
       body.scale.set(0.36, 0.34, 0.42);
-      const earL = coneMesh(m.bat, 0.1, 0.26, -0.16, 0.34, 0.02);
+      const earL = coneMesh(m.bat, 0.1, 0.26, -0.16, 1.0, 0.02);
       earL.rotation.z = 0.25;
-      const earR = coneMesh(m.bat, 0.1, 0.26, 0.16, 0.34, 0.02);
+      const earR = coneMesh(m.bat, 0.1, 0.26, 0.16, 1.0, 0.02);
       earR.rotation.z = -0.25;
-      const eyeL = boxMesh(m.eyeGold, 0.09, 0.08, 0.06, -0.12, 0.06, 0.37, false);
-      const eyeR = boxMesh(m.eyeGold, 0.09, 0.08, 0.06, 0.12, 0.06, 0.37, false);
+      const eyeL = boxMesh(m.eyeGold, 0.09, 0.08, 0.06, -0.12, 0.72, 0.37, false);
+      const eyeR = boxMesh(m.eyeGold, 0.09, 0.08, 0.06, 0.12, 0.72, 0.37, false);
       const wingL = new THREE.Group();
-      wingL.position.set(-0.26, 0.05, 0);
+      wingL.position.set(-0.26, 0.71, 0);
       wingL.add(boxMesh(m.batWing, 0.95, 0.05, 0.55, -0.45, 0, -0.05, false));
       const wingR = new THREE.Group();
-      wingR.position.set(0.26, 0.05, 0);
+      wingR.position.set(0.26, 0.71, 0);
       wingR.add(boxMesh(m.batWing, 0.95, 0.05, 0.55, 0.45, 0, -0.05, false));
-      group.add(body, earL, earR, eyeL, eyeR, wingL, wingR);
-      parts.wingL = wingL; parts.wingR = wingR; parts.body = body;
+      const legL = limbGroup(m.batWing, 0.14, 0.42, 0.16, -0.16, 0.46, 0);
+      legL.add(boxMesh(m.bat, 0.2, 0.12, 0.3, 0, -0.4, 0.06, false));
+      const legR = limbGroup(m.batWing, 0.14, 0.42, 0.16, 0.16, 0.46, 0);
+      legR.add(boxMesh(m.bat, 0.2, 0.12, 0.3, 0, -0.4, 0.06, false));
+      bg.add(body, earL, earR, eyeL, eyeR, wingL, wingR, legL, legR);
+      group.add(bg);
+      parts.bodyGroup = bg; parts.wingL = wingL; parts.wingR = wingR; parts.body = body;
+      parts.legL = legL; parts.legR = legR;
     } else {
       // golem
       const torso = boxMesh(m.golem, 1.1, 1.0, 0.82, 0, 1.15, 0, true);
@@ -135,8 +151,8 @@ Object.assign(Game.prototype, {
     return { group, parts };
   },
 
-  /* ------------------------------ РЎРїР°РІРЅ ------------------------------ */
-  spawnEnemy(type, x, z, opts = {}) {
+  /* ------------------------------ Спавн ------------------------------ */
+  spawnEnemy(type, x, z, opts = _noEnemyOpts) {
     const def = ENEMY_DEFS[type];
     if (!def) return null;
     const p = this.player;
@@ -160,7 +176,7 @@ Object.assign(Game.prototype, {
         // Доп. проверка: не в зоне видимости камеры (проекция в экранных координатах грубо).
         let onScreen = false;
         if (p && this.camera) {
-          const v = new THREE.Vector3(sx, 0, sz).project(this.camera);
+          const v = _spawnProj.set(sx, 0, sz).project(this.camera);
           onScreen = Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15 && v.z > -1 && v.z < 1;
         }
         if (pd >= minR - 2 && !onScreen) break;
@@ -192,11 +208,12 @@ Object.assign(Game.prototype, {
       if (model) {
         // Ролевой тинт, чтобы тип читался (и отличался от героев).
         const tint = { slime: 0x7adf66, skeleton: 0xe8dcc8, bat: 0xa47cff, golem: 0x8f97a3 }[type] || 0xffffff;
+        _enemyTint.setHex(tint);
         model.root.traverse((n) => {
           if (!n.isMesh || !n.material) return;
           const mats = Array.isArray(n.material) ? n.material : [n.material];
           for (const m of mats) {
-            if (m.color) m.color.lerp(new THREE.Color(tint), 0.35);
+            if (m.color) m.color.lerp(_enemyTint, 0.35);
             if (m.emissive) { m.emissive.setHex(0x000000); m.emissiveIntensity = 0.2; }
           }
         });
@@ -236,7 +253,7 @@ Object.assign(Game.prototype, {
       pos: new THREE.Vector3(x, 0, z), baseY, scale, radius: def.radius * (elite ? 1.2 : 1),
       hp: maxHp, maxHp, speed: def.speed * spdMul * (elite ? 0.95 : 1) * rand(0.92, 1.08),
       dmg: def.dmg * dmgMul * (elite ? 1.25 : 1), xp: Math.round(def.xp * (elite ? 2.5 : 1)), score: Math.round(def.score * (elite ? 2.2 : 1)),
-      knock: new THREE.Vector3(), hitFlash: 0, spawnT: 0, attackCd: rand(0, 0.4), orbitCd: 0, slowT: 0,
+      knock: new THREE.Vector3(), hitFlash: 0, _flashOn: false, spawnT: 0, attackCd: rand(0, 0.4), orbitCd: 0, slowT: 0,
       walk: rand(0, 6), phase: rand(0, TAU), hover: def.hover, moveAmt: 1, menu: null,
       pop: 0, popV: 0, squash: 0, yOff: 0, vy: 0
     };
@@ -278,7 +295,7 @@ Object.assign(Game.prototype, {
     const def = BOSSES[index % BOSSES.length];
     const p = this.player;
     const cycle = Math.floor(this.bossCount / BOSSES.length);
-    const isFinal = !this.endless && !!def.final && index === BOSSES.length - 1;
+    const isFinal = !this.isEndless && !!def.final && index === BOSSES.length - 1;
     const baseAng = Math.atan2(p.pos.z, p.pos.x);
     const ang = baseAng + Math.PI + rand(-0.45, 0.45);
     const r = ARENA_RADIUS - 5.5;
@@ -295,27 +312,27 @@ Object.assign(Game.prototype, {
     group.add(shadow);
     this.scene.add(group);
 
-    const hp = Math.round(def.hp * (1 + 0.045 * (p.level - 1) + 0.5 * cycle));
+    // Фиксируем maxHp один раз в момент спавна босса.
+    const maxHp = Math.round(def.hp * (1 + 0.045 * (p.level - 1) + 0.5 * cycle));
     const e = {
       id: this.enemySeq++, type: def.kind, def: ENEMY_DEFS[def.kind], name: def.name, title: def.title, group, parts, shadow,
-      alive: true, elite: false, isBoss: true, final: isFinal, bossIndex: index, color: def.color,
+      alive: true, elite: false, isBoss: true, final: isFinal, isFinalBoss: isFinal, bossIndex: index, color: def.color,
       pos: new THREE.Vector3(x, 0, z), baseY: 0, scale, radius: def.radius * (1 + 0.1 * cycle),
-      hp, maxHp: hp, speed: def.speed * (1 + 0.05 * cycle), dmg: def.dmg * (1 + 0.03 * (p.level - 1) + 0.25 * cycle),
-      xp: def.xp, score: Math.round(def.score * (1 + 0.5 * cycle)), knock: new THREE.Vector3(), hitFlash: 0, spawnT: 0,
+      hp: maxHp, maxHp, speed: def.speed * (1 + 0.05 * cycle), dmg: def.dmg * (1 + 0.03 * (p.level - 1) + 0.25 * cycle),
+      xp: def.xp, score: Math.round(def.score * (1 + 0.5 * cycle)), knock: new THREE.Vector3(), hitFlash: 0, _flashOn: false, spawnT: 0,
       attackCd: 1, orbitCd: 0, slowT: 0, walk: 0, phase: rand(0, TAU), hover: 0, moveAmt: 1, menu: null,
       pop: 0, popV: 0, squash: 0, yOff: 0, vy: 0,
       slamCd: 2.4, slamWindup: 0, slamRadius: def.slamRadius, summonCd: 6.5, summonKind: def.summonKind, summonCount: def.summonCount
     };
     this.enemies.push(e);
-    this.activeBoss = e;
     this.showBossBar(e);
     this.bossCount++;
-    if (this.endless) this.bossTimer = ENDLESS_BOSS_INTERVAL;
+    if (this.isEndless) this.bossTimer = ENDLESS_BOSS_INTERVAL;
     else {
       this.nextBossIndex = index + 1;
       this.bossTimer = index + 1 < BOSS_TIMES.length ? BOSS_TIMES[index + 1] - BOSS_TIMES[index] : -1;
     }
-    this.showBanner(isFinal ? "Р¤РРќРђР›Р¬РќР«Р™ Р‘РћРЎРЎ" : "Р‘РћРЎРЎ", def.name, def.title, true);
+    this.showBanner(isFinal ? "ФИНАЛЬНЫЙ БОСС" : "БОСС", def.name, def.title, true);
     SFX.boss();
     this.addShake(0.9);
     this.ringEffect(x, z, def.color, 7.5, 0.7, { opacity: 0.85, from: 0.1 });
@@ -323,7 +340,7 @@ Object.assign(Game.prototype, {
     return e;
   },
 
-  /* ------------------------------ РћР±РЅРѕРІР»РµРЅРёРµ РІСЂР°РіРѕРІ ------------------------------ */
+  /* ------------------------------ Обновление врагов ------------------------------ */
   animateEnemy(e, dt, now) {
     const parts = e.parts || {};
     const amt = e.moveAmt ?? 1;
@@ -340,9 +357,19 @@ Object.assign(Game.prototype, {
       if (parts.armR) parts.armR.rotation.x = e.isBoss && e.slamWindup > 0 ? -2.6 : s * 0.5 * amt;
       if (parts.head) parts.head.rotation.z = Math.sin(e.walk * 0.5) * 0.06;
     } else if (e.type === "bat") {
-      const f = Math.sin(now * 18 + e.phase) * 0.6;
-      if (parts.wingL) parts.wingL.rotation.z = 0.22 + f;
-      if (parts.wingR) parts.wingR.rotation.z = -0.22 - f;
+      // Наземная ходьба: тело покачивается из стороны в сторону, ноги заметно шагают.
+      const s = Math.sin(e.walk);
+      const c = Math.cos(e.walk);
+      const f = Math.sin(now * 12 + e.phase) * 0.28;
+      if (parts.wingL) { parts.wingL.rotation.z = 0.22 + f; parts.wingL.rotation.x = -s * 0.3 * amt; }
+      if (parts.wingR) { parts.wingR.rotation.z = -0.22 - f; parts.wingR.rotation.x = s * 0.3 * amt; }
+      if (parts.legL) parts.legL.rotation.x = s * 0.85 * amt;
+      if (parts.legR) parts.legR.rotation.x = -s * 0.85 * amt;
+      if (parts.bodyGroup) {
+        parts.bodyGroup.rotation.z = s * 0.13 * amt;
+        parts.bodyGroup.rotation.x = 0.06 * amt + Math.abs(c) * 0.05 * amt;
+        parts.bodyGroup.position.y = Math.abs(s) * 0.08 * amt;
+      }
     } else {
       const s = Math.sin(e.walk * 0.8) * amt;
       if (parts.legL) parts.legL.rotation.x = s * 0.45;
@@ -352,6 +379,28 @@ Object.assign(Game.prototype, {
     }
     if (parts.crown) parts.crown.rotation.y = now * 0.6;
     if (parts.eliteRing) parts.eliteRing.rotation.z = now * 1.4;
+  },
+
+  /* Процедурная ходьба для GLB-модели сине-фиолетового монстра (bat):
+     покачивание корпуса + подскок + шаг ногами поверх анимации скелета. */
+  animateBatModel(e, now, movingAmt) {
+    const m = e.model;
+    if (!m || !m.root) return;
+    const amt = clamp(movingAmt || 0, 0, 1);
+    const s = Math.sin(e.walk);
+    // Корпус: перевалка с боку на бок и лёгкий подскок на каждом шаге.
+    m.root.position.y = Math.abs(s) * 0.07 * amt;
+    m.root.rotation.z = s * 0.1 * amt;
+    m.root.rotation.x = 0.05 * amt;
+    // Ноги: широкий шаг вперёд-назад, колени подгибаются в фазе переноса.
+    const swing = s * 0.85 * amt;
+    if (m.legUL) m.legUL.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(swing, 0, 0)));
+    if (m.legUR) m.legUR.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(-swing, 0, 0)));
+    if (m.legLL) m.legLL.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(Math.max(0, -s) * 0.6 * amt, 0, 0)));
+    if (m.legLR) m.legLR.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(Math.max(0, s) * 0.6 * amt, 0, 0)));
+    // Руки в противофазе ногам — для живой походки.
+    if (m.armL) m.armL.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(-swing * 0.5, 0, 0)));
+    if (m.armR) m.armR.quaternion.multiply(_batQuat.setFromEuler(_batEuler.set(swing * 0.5, 0, 0)));
   },
 
   updateEnemies(dt, menuMode) {
@@ -368,13 +417,13 @@ Object.assign(Game.prototype, {
       if (e.squash > 0) e.squash = Math.max(0, e.squash - dt);
       if (e.spawnT < 1) e.spawnT = Math.min(1, e.spawnT + dt * 3.2);
 
-      // РџРѕРґР±СЂРѕСЃ РѕС‚ С‚СЏР¶С‘Р»РѕРіРѕ СѓРґР°СЂР°: РІСЂР°Рі Р»РµС‚РёС‚ РїРѕ РґСѓРіРµ Рё РїР°РґР°РµС‚ СЃ РїС‹Р»СЊСЋ.
+      // Подброс от тяжёлого удара: враг летит по дуге и падает с пылью.
       if (e.popV > 0 || e.pop > 0) {
         e.pop += e.popV * dt;
         e.popV -= 32 * dt;
         if (e.pop <= 0) {
           e.pop = 0; e.popV = 0;
-          if (!menuMode) this.burst(e.pos.x, 0.2, e.pos.z, 0xcdbf9a, 3, { speed: 2.6, up: 2.4, size: 0.13, life: 0.3, gravity: 20 });
+          if (!menuMode) this.burst(e.pos.x, 0.2, e.pos.z, 0xcdbf9a, 3, _popLandBurstOpts);
         }
       }
 
@@ -399,7 +448,7 @@ Object.assign(Game.prototype, {
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z;
       const dist = Math.hypot(dx, dz) || 0.0001;
 
-      /* --- Р‘РѕСЃСЃ: СѓРґР°СЂ РїРѕ РїР»РѕС‰Р°РґРё Рё РїСЂРёР·С‹РІ РїСЂРёСЃР»СѓР¶РЅРёРєРѕРІ --- */
+      /* --- Босс: удар по площади и призыв прислужников --- */
       if (e.isBoss) {
         if (e.slamWindup > 0) {
           e.slamWindup -= dt;
@@ -436,7 +485,7 @@ Object.assign(Game.prototype, {
         }
       }
 
-      /* --- Р”РІРёР¶РµРЅРёРµ --- */
+      /* --- Движение --- */
       const windup = e.isBoss && e.slamWindup > 0;
       const speed = windup ? 0 : e.speed * (e.slowT > 0 ? 0.62 : 1);
       const dirX = dx / dist, dirZ = dz / dist;
@@ -454,7 +503,7 @@ Object.assign(Game.prototype, {
       e.moveAmt = windup ? 0 : 1;
       e.walk += dt * (3 + speed * 2.2) * e.moveAmt;
 
-      /* --- РЈСЂРѕРЅ РїСЂРё РєР°СЃР°РЅРёРё --- */
+      /* --- Урон при касании --- */
       if (e.attackCd > 0) e.attackCd -= dt;
       const touch = e.radius + p.radius + 0.05;
       if (dist < touch && e.attackCd <= 0 && !windup) {
@@ -465,7 +514,7 @@ Object.assign(Game.prototype, {
         }
       }
 
-      /* --- РўСЂР°РЅСЃС„РѕСЂРј: РїРѕСЏРІР»РµРЅРёРµ, РІСЃРїС‹С€РєР°, СЃРїР»СЋС‰РёРІР°РЅРёРµ Рё РїРѕРґР±СЂРѕСЃ --- */
+      /* --- Трансформ: появление, вспышка, сплющивание и подброс --- */
       /* --- Физика по вертикали (падение/подскок) --- */
       if (e.yOff === undefined) e.yOff = 0;
       if (e.vy === undefined) e.vy = 0;
@@ -493,19 +542,28 @@ Object.assign(Game.prototype, {
       if (e.model) {
         if (e.model.mixer) e.model.mixer.update(dt);
         const movingAmt = windup ? 0 : (e.moveAmt || 0);
-        const want = (menuMode ? "walk" : (movingAmt > 0.05 ? ((e.speed || 3) > 4.2 ? "run" : "walk") : "idle"));
+        // Для «bat» базовую анимацию держим в idle, а ходьбу (покачивание тела и шаг ног) ведём процедурно.
+        const want = (e.type === "bat") ? "idle" : (menuMode ? "walk" : (movingAmt > 0.05 ? ((e.speed || 3) > 4.2 ? "run" : "walk") : "idle"));
         if (this.playModelAnim) this.playModelAnim(e.model, want, 0.18);
-        // вспышка урона по материалам модели
+        // Вспышка урона по существующим материалам модели: без clone()/new Material на хит.
+        // Переключаем emissive только при смене состояния вспышки, а не каждый кадр.
         const flashOn = e.hitFlash > 0.02;
-        if (e.model.flashMats) {
-          for (const m of e.model.flashMats) {
-            if (m.emissive) m.emissive.setHex(flashOn ? 0xffffff : 0x000000);
-            if (m.emissiveIntensity !== undefined) m.emissiveIntensity = flashOn ? 0.9 : 0.2;
+        if (e._flashOn !== flashOn) {
+          e._flashOn = flashOn;
+          if (e.model.flashMats) {
+            for (const m of e.model.flashMats) {
+              if (m.emissive) m.emissive.setHex(flashOn ? 0xffffff : 0x000000);
+              if (m.emissiveIntensity !== undefined) m.emissiveIntensity = flashOn ? 0.9 : 0.2;
+            }
           }
         }
         // лёгкий наклон при движении
         if (e.model.root) {
-          e.model.root.rotation.x = lerp(e.model.root.rotation.x || 0, (windup ? 0 : (e.moveAmt || 0)) * 0.08, 0.2);
+          if (e.type === "bat") {
+            this.animateBatModel(e, now, movingAmt);
+          } else {
+            e.model.root.rotation.x = lerp(e.model.root.rotation.x || 0, (windup ? 0 : (e.moveAmt || 0)) * 0.08, 0.2);
+          }
           e.model.root.position.z = e.hitFlash > 0 ? -(e.hitFlash * 0.18) : lerp(e.model.root.position.z || 0, 0, 0.2);
         }
       } else {
@@ -513,7 +571,7 @@ Object.assign(Game.prototype, {
       }
     }
 
-    /* --- Р Р°СЃС‚Р°Р»РєРёРІР°РЅРёРµ РІСЂР°РіРѕРІ --- */
+    /* --- Расталкивание врагов --- */
     if (!menuMode) {
       for (let i = 0; i < arr.length; i++) {
         const a = arr[i];
@@ -536,7 +594,19 @@ Object.assign(Game.prototype, {
       }
     }
 
-    if (arr.some((e) => !e.alive)) this.enemies = arr.filter((e) => e.alive);
+    // Чистим мёртвых на месте: без arr.some/filter и нового массива каждый кадр.
+    let hasDead = false;
+    for (let i = 0; i < arr.length; i++) {
+      if (!arr[i].alive) { hasDead = true; break; }
+    }
+    if (hasDead) {
+      let w = 0;
+      for (let i = 0; i < arr.length; i++) {
+        const e = arr[i];
+        if (e.alive) arr[w++] = e;
+      }
+      arr.length = w;
+    }
   }
 });
 

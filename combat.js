@@ -3,6 +3,28 @@
    ========================================================================== */
 "use strict";
 
+// Переиспользуемые объекты горячего пути боя: никаких аллокаций на каждого врага.
+const _nearestOut = [];
+const _nearestD2 = [];
+const _noHitOpts = {};
+const _orbitHitOpts = { kind: "orbit", knock: { x: 0, z: 0 } };
+const _hammerHitOpts = { kind: "hammer", silentHit: true, heavy: true, launch: 0, knock: { x: 0, z: 0 } };
+const _lightningHitOpts = { kind: "lightning", knock: { x: 0, z: 0 } };
+const _boomerangHitOpts = { kind: "boomerang", knock: { x: 0, z: 0 } };
+const _fireHitOpts = { kind: "fire", knock: { x: 0, z: 0 } };
+const _boomerangSpread = [[0], [-0.22, 0.22], [-0.32, 0, 0.32]];
+// Постоянные конфиги эффектов, вызываемых из циклов по врагам: не создаём их на каждый хит.
+const _hitBurstOpts = { speed: 3.2, up: 2.4, size: 0.08, life: 0.22, gravity: 10 };
+const _lightningStrikeOpts = { life: 0.22 };
+const _lightningRing1Opts = { opacity: 0.95, from: 0.2 };
+const _lightningRing2Opts = { opacity: 0.85, from: 0.15, y: 0.12 };
+const _lightningBurstOpts = { speed: 6, up: 6.5, size: 0.15, life: 0.4, gravity: 9 };
+const _deathBurstOpts = { speed: 7, up: 6, size: 0.17, life: 0.55 };
+const _bossDeathBurstOpts = { speed: 12, up: 9, size: 0.28, life: 0.55 };
+const _hammerKillBurst1Opts = { speed: 9.5, up: 8, size: 0.2, life: 0.5 };
+const _hammerKillBurst2Opts = { speed: 6, up: 4, size: 0.2, life: 0.6, gravity: 24 };
+const _deathColorCache = Object.create(null);
+
 Object.assign(Game.prototype, {
   /* ------------------------------ Оружие ------------------------------ */
   addWeapon(id, lvl = 1) {
@@ -33,9 +55,11 @@ Object.assign(Game.prototype, {
     const count = w.def.count(w.level);
     for (let i = 0; i < count; i++) {
       const blade = new THREE.Group();
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), Assets.mat.orbit);
+      const glow = new THREE.Mesh(Assets.geo.sphere, Assets.mat.orbit);
+      glow.scale.setScalar(0.3);
       glow.castShadow = true;
-      const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), Assets.mat.orbitCore);
+      const core = new THREE.Mesh(Assets.geo.sphere, Assets.mat.orbitCore);
+      core.scale.setScalar(0.16);
       const ring = new THREE.Mesh(Assets.geo.torus, Assets.mat.orbit);
       ring.rotation.x = Math.PI / 2;
       ring.scale.setScalar(0.34);
@@ -53,36 +77,69 @@ Object.assign(Game.prototype, {
     if (this.orbitBlades.length !== desired) this.syncOrbit();
     const radius = def.radius(lvl);
     const dmg = def.damage(lvl) * p.damageMult;
+    const hitNow = performance.now();
+    const hitCdMs = def.hitCd * 1000;
     this.orbitAngle = (this.orbitAngle || 0) + dt * 1.8;
     const n = this.orbitBlades.length || 1;
     for (let i = 0; i < n; i++) {
       const ang = this.orbitAngle + (i / n) * TAU;
-      const x = p.pos.x + Math.cos(ang) * radius;
-      const z = p.pos.z + Math.sin(ang) * radius;
+      const cosA = Math.cos(ang), sinA = Math.sin(ang);
+      const x = p.pos.x + cosA * radius;
+      const z = p.pos.z + sinA * radius;
       const b = this.orbitBlades[i];
       b.position.set(x, 0.9 + Math.sin(this.orbitAngle * 2 + i) * 0.18, z);
       b.rotation.y += dt * 6;
       b.rotation.x += dt * 2.5;
+      _orbitHitOpts.knock.x = cosA * 3.2;
+      _orbitHitOpts.knock.z = sinA * 3.2;
       for (const e of this.enemies) {
         if (!e.alive) continue;
-        if (Math.hypot(e.pos.x - x, e.pos.z - z) > e.radius + 0.62) continue;
-        if (nowMs() - (b.userData.hitAt || 0) < def.hitCd * 1000) continue;
-        b.userData.hitAt = nowMs();
-        this.damageEnemy(e, dmg, { knock: { x: Math.cos(ang) * 3.2, z: Math.sin(ang) * 3.2 }, kind: "orbit" });
+        const dx = e.pos.x - x, dz = e.pos.z - z;
+        const hitR = e.radius + 0.62;
+        if (dx * dx + dz * dz > hitR * hitR) continue;
+        if (hitNow - (b.userData.hitAt || 0) < hitCdMs) continue;
+        b.userData.hitAt = hitNow;
+        this.damageEnemy(e, dmg, _orbitHitOpts);
         this.sfx("hit", 0.05);
       }
     }
   },
 
+  // Возвращает ближайших живых врагов без создания временных массивов/обёрток:
+  // результат пишется в общий буфер (вызывающий использует его сразу же).
   nearestEnemies(x, z, maxDist, count) {
-    const out = [];
+    const out = _nearestOut;
+    out.length = 0;
+    if (!(count > 0) || !(maxDist >= 0)) return out;
+    const maxD2 = maxDist * maxDist;
+    const d2s = _nearestD2;
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
-      if (d <= maxDist) out.push({ e, d });
+      const dx = e.pos.x - x, dz = e.pos.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxD2) continue;
+      const len = out.length;
+      if (len < count) {
+        let i = len;
+        while (i > 0 && d2s[i - 1] > d2) {
+          out[i] = out[i - 1];
+          d2s[i] = d2s[i - 1];
+          i--;
+        }
+        out[i] = e;
+        d2s[i] = d2;
+      } else if (d2 < d2s[count - 1]) {
+        let i = count - 1;
+        while (i > 0 && d2s[i - 1] > d2) {
+          out[i] = out[i - 1];
+          d2s[i] = d2s[i - 1];
+          i--;
+        }
+        out[i] = e;
+        d2s[i] = d2;
+      }
     }
-    out.sort((a, b) => a.d - b.d);
-    return out.slice(0, count).map((o) => o.e);
+    return out;
   },
 
   /* ------------------------------ Обновление оружия ------------------------------ */
@@ -103,7 +160,8 @@ Object.assign(Game.prototype, {
       }
       if (sw.t >= sw.dur) p.swing = null;
     }
-    for (const w of Object.values(p.weapons)) {
+    for (const id in p.weapons) {
+      const w = p.weapons[id];
       const def = w.def, lvl = w.level;
       if (w.id === "orbit") {
         this.updateOrbit(dt, w, def, lvl);
@@ -152,17 +210,18 @@ Object.assign(Game.prototype, {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z;
+      const maxD = range + e.radius + 0.35;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > maxD * maxD) continue;
       const d = Math.hypot(dx, dz);
-      if (d > range + e.radius + 0.35) continue;
       const l = d || 1;
       // Чем ближе враг к эпицентру, тем сильнее отбрасывает.
       const k = 1.3 - 0.45 * clamp(d / (range + 0.5), 0, 1);
       const hpBefore = e.hp;
-      const dealt = this.damageEnemy(e, sw.dmg, {
-        knock: { x: (dx / l) * 9.4 * k, z: (dz / l) * 9.4 * k },
-        kind: "hammer", silentHit: true, heavy: true,
-        launch: e.isBoss ? 0 : 4.4 + 2.4 * k
-      });
+      _hammerHitOpts.knock.x = (dx / l) * 9.4 * k;
+      _hammerHitOpts.knock.z = (dz / l) * 9.4 * k;
+      _hammerHitOpts.launch = e.isBoss ? 0 : 4.4 + 2.4 * k;
+      const dealt = this.damageEnemy(e, sw.dmg, _hammerHitOpts);
       if (dealt > sw.dmg * p.damageMult * 1.3) critHit = true;
       hits++;
       if (hpBefore > 0 && !e.alive) kills++;
@@ -186,8 +245,8 @@ Object.assign(Game.prototype, {
     this.sfx("smash", 0.03);
     if (hits > 0) this.sfx("bonk", 0.05);
     this.addShake(hits > 0 ? 0.62 + Math.min(0.45, hits * 0.07) : 0.32);
-    // Хит-стоп и всплывающая надпись
-    const stop = hits > 0 ? Math.min(0.115, 0.07 + hits * 0.009) : 0.03;
+    // Хит-стоп и всплывающая надпись (короткий, чтобы не ощущался как лаг).
+    const stop = hits > 0 ? Math.min(0.028, 0.016 + hits * 0.003) : 0.012;
     this.hitStop = Math.max(this.hitStop || 0, stop);
     if (hits > 0 && (hits >= 2 || kills > 0 || critHit || Math.random() < 0.3)) {
       this.spawnFloatingText(fxX, 2.7, fxZ, hits >= 4 || kills >= 2 ? "БОНК!!!" : hits >= 2 ? "БОНК!" : "БОНК", "big");
@@ -203,7 +262,7 @@ Object.assign(Game.prototype, {
     p.attackAnim = 0.32; p.attackKind = "throw";
     const count = def.count(lvl);
     const baseAng = Math.atan2(targets[0].pos.x - p.pos.x, targets[0].pos.z - p.pos.z);
-    const spread = count === 1 ? [0] : count === 2 ? [-0.22, 0.22] : [-0.32, 0, 0.32];
+    const spread = _boomerangSpread[clamp(count - 1, 0, 2)];
     for (let i = 0; i < spread.length; i++) {
       const ang = baseAng + spread[i];
       const group = new THREE.Group();
@@ -232,15 +291,16 @@ Object.assign(Game.prototype, {
     w.timer = def.cooldown(lvl);
     p.attackAnim = 0.38; p.attackKind = "cast";
     const dmg = def.damage(lvl);
-    const hitSet = new Set();
-    let last = { x: p.pos.x, z: p.pos.z };
-    for (const e of targets) {
-      this.drawLightning(last.x, last.z, e.pos.x, e.pos.z);
-      this.damageEnemy(e, dmg, { kind: "lightning", knock: { x: (e.pos.x - last.x) * 0.18, z: (e.pos.z - last.z) * 0.18 } });
-      hitSet.add(e.id);
-      last = { x: e.pos.x, z: e.pos.z };
+    let lastX = p.pos.x, lastZ = p.pos.z;
+    for (let i = 0; i < targets.length; i++) {
+      const e = targets[i];
+      this.drawLightning(lastX, lastZ, e.pos.x, e.pos.z);
+      _lightningHitOpts.knock.x = (e.pos.x - lastX) * 0.18;
+      _lightningHitOpts.knock.z = (e.pos.z - lastZ) * 0.18;
+      this.damageEnemy(e, dmg, _lightningHitOpts);
+      lastX = e.pos.x;
+      lastZ = e.pos.z;
     }
-    this.ringEffect(last.x, last.z, 0x9ad7ff, 1.7, 0.26, { opacity: 0.95 });
     this.sfx("bolt");
   },
 
@@ -274,9 +334,12 @@ Object.assign(Game.prototype, {
   },
 
   updateProjectiles(dt) {
-    if (!this.projectiles.length) return;
-    const remain = [];
-    for (const pr of this.projectiles) {
+    const list = this.projectiles;
+    if (!list.length) return;
+    // Компактим массив на месте: без нового массива на каждый кадр.
+    let write = 0;
+    for (let i = 0; i < list.length; i++) {
+      const pr = list[i];
       pr.life -= dt;
       if (pr.life <= 0) { this.scene.remove(pr.group); continue; }
 
@@ -293,11 +356,13 @@ Object.assign(Game.prototype, {
         pr.pos.z += pr.vel.z * dt;
         pr.group.position.copy(pr.pos);
         pr.group.rotation.y += dt * 18;
+        _boomerangHitOpts.knock.x = pr.vel.x * 0.07;
+        _boomerangHitOpts.knock.z = pr.vel.z * 0.07;
         for (const e of this.enemies) {
           if (!e.alive || pr.hitSet.has(e.id)) continue;
           if (Math.hypot(e.pos.x - pr.pos.x, e.pos.z - pr.pos.z) > e.radius + pr.radius) continue;
           pr.hitSet.add(e.id);
-          this.damageEnemy(e, pr.damage, { kind: "boomerang", knock: { x: pr.vel.x * 0.07, z: pr.vel.z * 0.07 } });
+          this.damageEnemy(e, pr.damage, _boomerangHitOpts);
         }
       } else if (pr.kind === "fireball") {
         const near = this.nearestEnemies(pr.pos.x, pr.pos.z, 12, 1)[0];
@@ -318,7 +383,9 @@ Object.assign(Game.prototype, {
         let boom = false;
         for (const e of this.enemies) {
           if (!e.alive) continue;
-          if (Math.hypot(e.pos.x - pr.pos.x, e.pos.z - pr.pos.z) <= e.radius + 0.8) { boom = true; break; }
+          const dx = e.pos.x - pr.pos.x, dz = e.pos.z - pr.pos.z;
+          const hitR = e.radius + 0.8;
+          if (dx * dx + dz * dz <= hitR * hitR) { boom = true; break; }
         }
         if (boom) {
           this.ringEffect(pr.pos.x, pr.pos.z, 0xff8a3d, pr.boom, 0.32, { opacity: 0.95 });
@@ -329,20 +396,23 @@ Object.assign(Game.prototype, {
             const d = Math.hypot(e.pos.x - pr.pos.x, e.pos.z - pr.pos.z);
             if (d > pr.boom + e.radius) continue;
             const l = d || 1;
-            this.damageEnemy(e, pr.damage, { kind: "fire", knock: { x: (e.pos.x - pr.pos.x) / l * 4.5, z: (e.pos.z - pr.pos.z) / l * 4.5 } });
+            _fireHitOpts.knock.x = (e.pos.x - pr.pos.x) / l * 4.5;
+            _fireHitOpts.knock.z = (e.pos.z - pr.pos.z) / l * 4.5;
+            this.damageEnemy(e, pr.damage, _fireHitOpts);
           }
           this.sfx("explode");
           this.scene.remove(pr.group);
           continue;
         }
       }
-      remain.push(pr);
+      list[write++] = pr;
     }
-    this.projectiles = remain;
+    list.length = write;
   },
 
   /* ------------------------------ Урон ------------------------------ */
-  damageEnemy(e, amount, opts = {}) {
+  damageEnemy(e, amount, opts) {
+    if (!opts) opts = _noHitOpts;
     if (!e.alive) return 0;
     let dmg = amount * (this.player ? this.player.damageMult : 1);
     let crit = false;
@@ -376,7 +446,7 @@ Object.assign(Game.prototype, {
     // Микро-тряска и лёгкий визуальный отклик на попадание.
     if (!opts.silentHit) {
       this.addShake(crit ? 0.08 : 0.04);
-      if (!opts.noBurst) this.burst(e.pos.x, (e.baseY || 0) + 0.9, e.pos.z, crit ? 0xfff0a8 : 0xffe2a8, crit ? 4 : 2, { speed: 3.2, up: 2.4, size: 0.08, life: 0.22, gravity: 10 });
+      if (!opts.noBurst) this.burst(e.pos.x, (e.baseY || 0) + 0.9, e.pos.z, crit ? 0xfff0a8 : 0xffe2a8, crit ? 4 : 2, _hitBurstOpts);
     }
     const showNum = !opts.silent && (crit || e.isBoss || e.hp <= 0 || Math.random() < 0.55);
     if (showNum) {
@@ -384,31 +454,30 @@ Object.assign(Game.prototype, {
       this.spawnFloatingText(e.pos.x, e.baseY + e.scale * 2.1, e.pos.z, txt, crit ? "crit" : "dmg");
     }
     if (!opts.silentHit) this.sfx("hit", 0.05);
-    this.updateBossBar(e);
+    if (e.isBoss && e === this.activeBoss) this.updateBossBar();
     if (e.hp <= 0) this.killEnemy(e, opts);
     return dmg;
   },
-  killEnemy(e, opts = {}) {
+  killEnemy(e, opts = _noHitOpts) {
     if (!e.alive) return;
     e.alive = false;
     this.scene.remove(e.group);
     this.kills++;
     this.score += e.score;
-    const color = e.isBoss ? e.color : e.elite ? 0xffd166 : parseInt((e.def && e.def.color ? e.def.color : "#ffffff").slice(1), 16);
-    this.burst(e.pos.x, e.baseY + 0.9, e.pos.z, color, e.isBoss ? 40 : e.elite ? 18 : 9, {
-      speed: e.isBoss ? 12 : 7, up: e.isBoss ? 9 : 6, size: e.isBoss ? 0.28 : 0.17, life: 0.55
-    });
+    const color = e.isBoss ? e.color : e.elite ? 0xffd166 : this._enemyDefColor(e);
+    this.burst(e.pos.x, e.baseY + 0.9, e.pos.z, color, e.isBoss ? 40 : e.elite ? 18 : 9,
+      e.isBoss ? _bossDeathBurstOpts : _deathBurstOpts);
     if (opts.kind === "hammer" && !e.isBoss) {
       // Отдельная россыпь щебня и золотых искр для добивания молотом.
-      this.burst(e.pos.x, e.baseY + 0.8, e.pos.z, 0xfff0c2, 6, { speed: 9.5, up: 8, size: 0.2, life: 0.5 });
-      this.burst(e.pos.x, e.baseY + 0.5, e.pos.z, 0x9a8f7a, 5, { speed: 6, up: 4, size: 0.2, life: 0.6, gravity: 24 });
+      this.burst(e.pos.x, e.baseY + 0.8, e.pos.z, 0xfff0c2, 6, _hammerKillBurst1Opts);
+      this.burst(e.pos.x, e.baseY + 0.5, e.pos.z, 0x9a8f7a, 5, _hammerKillBurst2Opts);
     }
     this.dropLoot(e);
     if (e.isBoss) this.onBossDeath(e);
   },
 
   onBossDeath(e) {
-    this.hideBossBar();
+    if (this.activeBoss === e) this.hideBossBar();
     this.addShake(0.8);
     this.sfx("bossDown");
     this.showBanner("БОСС ПОВЕРЖЕН", e.name.toUpperCase(), `+${e.score} очков. Забери добычу.`);
@@ -419,8 +488,12 @@ Object.assign(Game.prototype, {
       this.spawnPickup("xp", clamp(e.pos.x + Math.cos(a) * 2.2, -ARENA_RADIUS + 2, ARENA_RADIUS - 2), clamp(e.pos.z + Math.sin(a) * 2.2, -ARENA_RADIUS + 2, ARENA_RADIUS - 2), 3);
     }
     this.bossIndex++;
-    if (!this.endless && e.def && e.def.final) {
+    // Финальный флаг хранится на самом экземпляре босса (e.final), а не на ENEMY_DEFS[e.type]:
+    // e.def -- это обычный бестиарий, у которого поля final нет.
+    const isFinalBoss = !this.isEndless && !!(e.isFinalBoss || e.final || (e.def && e.def.final));
+    if (isFinalBoss) {
       this.pendingVictory = true;
+      this.bossTimer = -1;
     } else {
       this.bossTimer = 90;
     }
@@ -449,21 +522,21 @@ Object.assign(Game.prototype, {
     this.addShake(0.45);
   },
 
+  // Числовой цвет смерти врага по def.color с кэшем: без parseInt/slice на каждый килл.
+  _enemyDefColor(e) {
+    const hex = (e.def && e.def.color) ? e.def.color : "#ffffff";
+    let c = _deathColorCache[hex];
+    if (c === undefined) c = _deathColorCache[hex] = parseInt(hex.slice(1), 16);
+    return c;
+  },
+
   drawLightning(x1, z1, x2, z2) {
-    const pts = [];
-    const segs = 7;
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      const x = lerp(x1, x2, t) + (i === 0 || i === segs ? 0 : rand(-0.55, 0.55));
-      const z = lerp(z1, z2, t) + (i === 0 || i === segs ? 0 : rand(-0.55, 0.55));
-      pts.push(new THREE.Vector3(x, 2.4 - Math.abs(t - 0.5) * 1.5 + rand(-0.15, 0.15), z));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({ color: 0xd8f5ff, transparent: true, opacity: 0.95 });
-    const line = new THREE.Line(geo, mat);
-    this.scene.add(line);
-    this.effects.push({ mesh: line, life: 0.14, max: 0.14, update: (fx, k) => { fx.mesh.material.opacity = 0.95 * (1 - k); }, onRemove: (m) => { m.geometry.dispose(); m.material.dispose(); } });
-    this.burst(x2, 1.0, z2, 0x9ad7ff, 7, { speed: 5.5, up: 5.5, size: 0.14, life: 0.32, gravity: 8 });
+    // Яркий 3D-разряд: молния с неба + дуга от источника/предыдущей цели к цели + вспышка.
+    if (this.lightningStrike) this.lightningStrike(x1, z1, x2, z2, _lightningStrikeOpts);
+    // Кольца и блик на земле в точке попадания.
+    this.ringEffect(x2, z2, 0x9ad7ff, 2.15, 0.24, _lightningRing1Opts);
+    this.ringEffect(x2, z2, 0xffffff, 1.2, 0.2, _lightningRing2Opts);
+    this.burst(x2, 1.0, z2, 0xbfeeff, 9, _lightningBurstOpts);
   },
 
   damagePlayer(amount, sourcePos = null) {

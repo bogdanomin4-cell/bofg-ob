@@ -24,6 +24,7 @@ Object.assign(Game.prototype, {
     this.ringEffect(p.pos.x, p.pos.z, 0xffe08a, 6, 0.6, { opacity: 0.9, from: 0.1 });
     this.burst(p.pos.x, 1.2, p.pos.z, 0xffe08a, 22, { speed: 8, up: 9, size: 0.2, life: 0.7 });
     this.spawnFloatingText(p.pos.x, 3.6, p.pos.z, "УРОВЕНЬ " + p.level + "!", "heal");
+    if (this.checkLevelVictory()) return;
     this.openUpgradeScreen("level");
   },
 
@@ -108,6 +109,18 @@ Object.assign(Game.prototype, {
       fi++;
     }
     return choices;
+  },
+
+  /* Финальная победа по уровню: на 25-м уровне (если не выбран бесконечный режим)
+     сразу открываем окно победы, не показывая экран выбора улучшения. */
+  checkLevelVictory() {
+    const p = this.player;
+    if (!p || this.isEndless || p.level < VICTORY_LEVEL) return false;
+    if (this.state !== "playing") return false;
+    this.pendingLevelUps = 0;
+    this.pendingVictory = true;
+    this.victory();
+    return true;
   },
 
   openUpgradeScreen(source) {

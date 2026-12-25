@@ -5,13 +5,19 @@
 
 Object.assign(Game.prototype, {
   update(dt) {
+    // Всплывающие цифры живут по собственному таймеру пула (в т.ч. на паузе).
+    if (this.updateFloatingTexts) this.updateFloatingTexts(dt);
+    // Покадровые бюджеты эффектов: сбрасываются раз в кадр до любых обновлений.
+    this._frameParticleBudget = MAX_PARTICLES_PER_FRAME;
+    this._frameTextBudget = MAX_TEXTS_PER_FRAME;
     if (this.state === "playing") {
       this.time += dt;
-      // Хит-стоп: после тяжёлого попадания мир на мгновение почти замирает.
+      // Хит-стоп: короткая (не более ~30 мс) мягкая пауза после тяжёлого попадания.
       let wdt = dt;
       if (this.hitStop > 0) {
+        if (this.hitStop > 0.03) this.hitStop = 0.03;
         this.hitStop = Math.max(0, this.hitStop - dt);
-        wdt = dt * 0.05;
+        wdt = dt * 0.08;
       }
       this.updatePlayer(wdt);
       this.updateSpawning(wdt);
@@ -31,7 +37,10 @@ Object.assign(Game.prototype, {
         this.hudTimer = 0;
         this.updateHUD();
       }
-      if (this.pendingVictory && this.state === "playing" && this.pendingLevelUps === 0) this.victory();
+      if (this.state === "playing") {
+        const levelVictory = !this.isEndless && this.player && this.player.level >= VICTORY_LEVEL;
+        if (levelVictory || (this.pendingVictory && this.pendingLevelUps === 0)) this.victory();
+      }
       return;
     }
     if (this.state === "menu" || this.state === "forge") {
@@ -158,8 +167,12 @@ Object.assign(Game.prototype, {
     /* --- Вспышка урона и мигание неуязвимости --- */
     const flashOn = p.hurtFlash > 0 && Math.floor(nowMs / 55) % 2 === 0;
     const flashHex = flashOn ? 0xaa2233 : 0x000000;
-    if (p.flashMats) {
-      for (const mat of p.flashMats) mat.emissive.setHex(flashHex);
+    // Меняем emissive у существующих материалов только при смене состояния вспышки.
+    if (p._flashHex !== flashHex) {
+      p._flashHex = flashHex;
+      if (p.flashMats) {
+        for (const mat of p.flashMats) mat.emissive.setHex(flashHex);
+      }
     }
     p.group.visible = !(p.invuln > 0 && p.dashTime <= 0 && Math.floor(nowMs / 70) % 2 === 0);
   }
