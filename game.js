@@ -11,6 +11,7 @@ const FLOAT_CLASS = {
   dmg: "", crit: " is-crit", hurt: " is-hurt", heal: " is-heal", xp: " is-xp",
   big: " is-big", coin: " is-coin", magnet: " is-magnet"
 };
+const RUN_SAVE_KEY = "bonkfell_run_v1";
 
 class Game {
   constructor() {
@@ -65,6 +66,12 @@ class Game {
     this.stickActive = false;
     this.hitStop = 0;
     this.settingsReturn = null;
+    this.obstacles = [];
+    this.worldGroup = null;
+    this.worldStage = 1;
+    this.lootChests = [];
+    this.stage = 1;
+    this._nearChest = null;
 
     this.meta = this.loadMeta();
     this.best = this.loadBest();
@@ -123,10 +130,12 @@ class Game {
       this.renderHeroPicks();
       this.resetRun(true);
       this.setState("menu");
+      this.initMenuFx();
       this.updateMenuBest();
+      this.updateContinueUI();
       this.updateHeroUI();
       this.updateHUD(true);
-      if (SFX.muted) $("btn-sound")?.classList.add("is-muted");
+      this.syncSoundButton();
       window.__bonkfellReady = true;
       clearTimeout(window.__bonkfellBootTimer);
       $("loading")?.classList.add("is-hidden");
@@ -191,6 +200,7 @@ class Game {
 
   buildWorld() {
     const g = Assets.geo, m = Assets.mat;
+    this.obstacles = [];
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(150, 150, 1, 1), m.grass);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
@@ -235,17 +245,60 @@ class Game {
       this.scene.add(rune);
     }
 
-    // Деревья за ареной
+    // Деревья за ареной (декорация, без коллизии)
     for (let i = 0; i < 34; i++) {
       const a = (i / 34) * TAU + rand(-0.08, 0.08);
       const r = rand(37, 50);
-      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.85, 1.45));
+      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.85, 1.45), false);
     }
-    // Пара деревьев внутри у самого края
+    // Пара деревьев внутри у самого края — уже с коллизией
     for (let i = 0; i < 5; i++) {
-      const a = rand(0, TAU);
-      const r = rand(29.5, 32);
-      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.8, 1.05));
+      const a = (i / 5) * TAU + Math.PI / 5 + rand(-0.3, 0.3);
+      const r = rand(29.2, 31.2);
+      this.makeTree(Math.cos(a) * r, Math.sin(a) * r, rand(0.86, 1.08), true);
+    }
+
+    /* --- Объёмные препятствия внутри арены: деревья и камни с коллизией --- */
+    const canPlaceObstacle = (x, z, r, gap) => {
+      const d = Math.hypot(x, z);
+      if (d < 12.6 + r) return false; // не загораживаем стартовую площадку и центр меню
+      if (d + r > ARENA_RADIUS - 2.0) return false;
+      for (const o of this.obstacles) {
+        const dx = x - o.x, dz = z - o.z, minD = r + o.r + gap;
+        if (dx * dx + dz * dz < minD * minD) return false;
+      }
+      return true;
+    };
+    const findObstacleSpot = (r, gap) => {
+      const rMin = 13.4, rMax = ARENA_RADIUS - 2.8;
+      for (let t = 0; t < 70; t++) {
+        const a = rand(0, TAU);
+        const d = Math.sqrt(rand(rMin * rMin, rMax * rMax));
+        const x = Math.cos(a) * d, z = Math.sin(a) * d;
+        if (canPlaceObstacle(x, z, r, gap)) return { x, z };
+      }
+      return null;
+    };
+
+    // Лесные великаны внутри арены
+    for (let i = 0; i < 14; i++) {
+      const s = rand(0.84, 1.24);
+      const r = 0.52 * s + 0.16;
+      const spot = findObstacleSpot(r, 1.75);
+      if (!spot) continue;
+      this.makeTree(spot.x, spot.z, s, true, r);
+    }
+    // Камни-валуны внутри арены
+    for (let i = 0; i < 12; i++) {
+      const w = rand(1.15, 2.2), h = rand(0.72, 1.55), dpt = rand(1.0, 1.95);
+      const r = Math.max(w, dpt) * 0.46;
+      const spot = findObstacleSpot(r, 1.55);
+      if (!spot) continue;
+      const rock = boxMesh(m.rock, w, h, dpt, spot.x, h / 2 - 0.08, spot.z);
+      rock.rotation.y = rand(0, Math.PI);
+      rock.receiveShadow = true;
+      this.scene.add(rock);
+      this.obstacles.push({ kind: "rock", x: spot.x, z: spot.z, r });
     }
 
     // Трава и цветы (без теней, только для настроения)
@@ -270,11 +323,11 @@ class Game {
     this.scene.add(decor);
   }
 
-  makeTree(x, z, s = 1) {
+  makeTree(x, z, s = 1, collide = false, radius = null) {
     const m = Assets.mat, g = Assets.geo;
     const tree = new THREE.Group();
     const trunk = new THREE.Mesh(g.cyl, m.trunk);
-    trunk.scale.set(0.34 * s, 2.2 * s, 0.34 * s);
+    trunk.scale.set(0.42 * s, 2.2 * s, 0.42 * s);
     trunk.position.y = 1.1 * s;
     trunk.castShadow = true;
     tree.add(trunk);
@@ -286,6 +339,10 @@ class Game {
     tree.add(top);
     tree.position.set(x, 0, z);
     this.scene.add(tree);
+    if (collide) {
+      const r = radius != null ? radius : 0.52 * s + 0.16;
+      this.obstacles.push({ kind: "tree", x, z, r });
+    }
     return tree;
   }
 
@@ -303,7 +360,15 @@ class Game {
       const el = $(id);
       if (el) el.addEventListener("click", (e) => { e.preventDefault(); fn(); });
     };
-    bind("btn-play", () => { SFX.ensure(); this.startGame(); });
+    bind("btn-play", () => { SFX.ensure(); this.openHeroSelect(); });
+    bind("btn-choose-back", () => this.closeHeroSelect());
+    bind("btn-choose-start", () => { SFX.ensure(); this.startGame(); });
+    bind("btn-menu-continue", () => { SFX.ensure(); this.continueRun(); });
+    bind("btn-endless", () => { SFX.ensure(); this.startGame(true); });
+    bind("btn-achievements", () => { SFX.ensure(); this.openAchievements(); });
+    bind("btn-ach-close", () => this.closeAchievements());
+    bind("btn-ach-forge", () => { SFX.ensure(); this.openForge(); });
+    bind("btn-exit", () => this.exitGame());
     bind("btn-restart", () => { SFX.ensure(); this.startGame(); });
     bind("btn-pause", () => this.togglePause());
     bind("btn-resume", () => this.resumeGame());
@@ -321,6 +386,13 @@ class Game {
     bind("btn-settings-close-x", () => this.closeSettings());
     bind("btn-settings-reset", () => this.resetBestRecord());
     bind("btn-settings-fullscreen", () => this.toggleFullscreen());
+
+    // Сохраняем незавершённый забег при уходе со страницы.
+    const saveOnLeave = () => {
+      if (this.state === "playing" || this.state === "paused") this.saveRunSnapshot();
+    };
+    window.addEventListener("pagehide", saveOnLeave);
+    window.addEventListener("beforeunload", saveOnLeave);
 
     // Мобильное управление
     const isCoarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
@@ -361,6 +433,18 @@ class Game {
     if (dashBtn) {
       dashBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); SFX.ensure(); this.requestDash(); });
     }
+    // Новые механики (mechanics.js): способность по ПКМ, прыжок и способность на тач-кнопках.
+    const jumpBtn = $("touch-jump"), abBtn = $("touch-ability");
+    if (jumpBtn) jumpBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); SFX.ensure(); if (this.requestJump) this.requestJump(); });
+    if (abBtn) abBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); SFX.ensure(); if (this.useAbility) this.useAbility(); });
+    if (this.canvas) {
+      this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (e.button !== 2) return;
+        SFX.ensure();
+        if (this.state === "playing" && this.useAbility) this.useAbility();
+      });
+    }
   }
 
   onResize() {
@@ -377,7 +461,24 @@ class Game {
     if (!this.audioUnlocked) { SFX.ensure(); this.audioUnlocked = true; }
     if (e.repeat) return;
 
-    if (k === "Enter" && this.state === "menu") { this.startGame(); return; }
+    // Горячие клавиши главного меню (как на картинке-заставке).
+    if (this.state === "menu") {
+      if (k === "F1") { e.preventDefault(); SFX.ensure(); this.openHeroSelect(); return; }
+      if (k === "F2") { e.preventDefault(); SFX.ensure(); this.continueRun(); return; }
+      if (k === "F3") { e.preventDefault(); SFX.ensure(); this.startGame(true); return; }
+      if (k === "F4") { e.preventDefault(); SFX.ensure(); this.openAchievements(); return; }
+      if (k === "F5") { e.preventDefault(); SFX.ensure(); this.openSettings(); return; }
+      if (k === "Escape") { e.preventDefault(); this.exitGame(); return; }
+      if (k === "Enter") { e.preventDefault(); SFX.ensure(); this.openHeroSelect(); return; }
+    }
+    // Выбор героя перед новым забегом (цифры 1–6 — по числу героев).
+    if (this.state === "choose") {
+      for (let i = 0; i < HERO_LIST.length; i++) {
+        if (k === "Digit" + (i + 1) || k === "Numpad" + (i + 1)) { this.selectHero(HERO_LIST[i].id); return; }
+      }
+      if (k === "Enter") { e.preventDefault(); SFX.ensure(); this.startGame(); return; }
+      if (k === "Escape" || k === "Backspace") { e.preventDefault(); this.closeHeroSelect(); return; }
+    }
     if ((k === "Enter" || k === "KeyR") && this.state === "gameover") { this.startGame(); return; }
     if (k === "KeyR" && this.state === "victory") { this.startGame(); return; }
     if (k === "KeyP" || k === "Escape") {
@@ -385,6 +486,8 @@ class Game {
       else if (this.state === "playing") this.pauseGame();
       else if (this.state === "paused") this.resumeGame();
       else if (this.state === "forge") this.closeForge();
+      else if (this.state === "achievements") this.closeAchievements();
+      else if (this.state === "choose") this.closeHeroSelect();
       return;
     }
     if (k === "KeyM") { this.toggleSound(); return; }
@@ -394,7 +497,16 @@ class Game {
       if (k === "Digit3" || k === "Numpad3") this.chooseUpgrade(2);
       return;
     }
-    if (this.state === "playing" && (k === "Space" || k === "ShiftLeft" || k === "ShiftRight")) this.requestDash();
+    if (this.state === "playing") {
+      if (k === "KeyE") { this.tryOpenNearestChest(); return; }
+      // Паркур и способности из Go Next!: пробел — прыжок/двойной прыжок, Shift — рывок,
+      // C/Ctrl — подкат, F — «нырок» с воздуха, Q — активная способность героя.
+      if (k === "Space") { e.preventDefault(); if (this.requestJump) this.requestJump(); return; }
+      if (k === "ShiftLeft" || k === "ShiftRight") { this.requestDash(); return; }
+      if (k === "KeyC" || k === "ControlLeft") { if (this.requestSlide) this.requestSlide(); return; }
+      if (k === "KeyF") { if (this.requestDive) this.requestDive(); return; }
+      if (k === "KeyQ") { if (this.useAbility) this.useAbility(); return; }
+    }
   }
   onKeyUp(e) { this.keys[e.code] = false; }
 
@@ -404,10 +516,17 @@ class Game {
 
   toggleSound() {
     SFX.muted = !SFX.muted;
-    $("btn-sound")?.classList.toggle("is-muted", SFX.muted);
+    this.syncSoundButton();
     try { localStorage.setItem("bonkfell_muted", SFX.muted ? "1" : "0"); } catch { /* ignore */ }
     if (typeof Music !== "undefined") Music.applyGain();
     if (!SFX.muted) { SFX.ensure(); SFX.pickup(); }
+  }
+  syncSoundButton() {
+    const btn = $("btn-sound");
+    if (!btn) return;
+    btn.classList.toggle("is-muted", SFX.muted);
+    btn.setAttribute("aria-pressed", SFX.muted ? "true" : "false");
+    btn.title = SFX.muted ? "Звук: выкл (M)" : "Звук: вкл (M)";
   }
 
   /* ------------------------------ Настройки ------------------------------ */
@@ -544,7 +663,7 @@ class Game {
 
   /* ------------------------------ Экраны и состояния ------------------------------ */
   showScreen(id) {
-    const screens = ["screen-menu", "screen-levelup", "screen-pause", "screen-gameover", "screen-victory", "screen-forge", "screen-settings"];
+    const screens = ["screen-menu", "screen-choose", "screen-levelup", "screen-pause", "screen-gameover", "screen-victory", "screen-forge", "screen-settings", "screen-achievements"];
     for (const s of screens) {
       const el = $(s);
       if (!el) continue;
@@ -564,7 +683,8 @@ class Game {
     this.state = next;
     const map = {
       menu: "screen-menu", playing: null, paused: "screen-pause", levelup: "screen-levelup",
-      gameover: "screen-gameover", victory: "screen-victory", forge: "screen-forge", settings: "screen-settings"
+      gameover: "screen-gameover", victory: "screen-victory", forge: "screen-forge", settings: "screen-settings",
+      achievements: "screen-achievements", choose: "screen-choose"
     };
     this.showScreen(map[next] ?? null);
     if (next === "menu" || next === "forge" || next === "gameover" || next === "victory") {
@@ -577,6 +697,9 @@ class Game {
   /* ------------------------------ Забег ------------------------------ */
   resetRun(keepMenu = false) {
     this.clearEntities();
+    this.stage = 1;
+    this._nearChest = null;
+    if (this.setInteractHint) this.setInteractHint(false);
     this.time = 0;
     this.score = 0;
     this.kills = 0;
@@ -593,6 +716,7 @@ class Game {
     this.pendingLevelUps = 0;
     this.upgradeChoices = [];
     this.upgradeSource = "level";
+    this.pendingEquip = null;
     this.pendingVictory = false;
     this.isEndless = false;
     this.won = false;
@@ -602,7 +726,10 @@ class Game {
     this.player = this.createPlayer();
     this.addWeapon(this.player.hero.weapon, 1);
     this.hideBossBar();
+    if (this.buildWorld && this.worldStage !== this.stage) this.buildWorld();
     if (keepMenu) this.spawnMenuCrowd(); else this.spawnWave(4);
+    // Механики из Go Next!: бочки, проклятые обелиски, сброс способностей и прыжков.
+    if (this.initMechanicsRun) this.initMechanicsRun(keepMenu);
     this.updateHUD(true);
   }
 
@@ -624,6 +751,7 @@ class Game {
     for (const pr of this.projectiles) remove(pr.group);
     for (const fx of this.effects) this.removeEffect(fx);
     if (this.orbitGroup) remove(this.orbitGroup);
+    if (this.clearMechanicEntities) this.clearMechanicEntities();
     if (this.player) remove(this.player.group, true);
     this.enemies = [];
     this.pickups = [];
@@ -660,6 +788,8 @@ class Game {
       model = this.makeCharacterModel(modelKey, { scale: 1.05, yaw: 0 });
       if (model) {
         group.add(model.root);
+        // Объёмные руки поверх GLB-скелета: наплечники, наручи, кулаки на костях рук.
+        if (this.buildHeroArms) model.arms = this.buildHeroArms(model, h);
         // Оружие крепим в кость правой руки, чтобы оно двигалось вместе с моделью.
         toolMount = new THREE.Group();
         // KayKit hand slot ориентирован специфично; подбираем нейтральный поворот.
@@ -705,35 +835,336 @@ class Game {
       pickupRadius: 4, armor: 1, regen: 0, goldMult: 1, revives: 0,
       attackTimer: 0, attackAnim: 0, attackKind: null, swing: null, invuln: 0, hurtFlash: 0, bob: 0, alive: true,
       weapons: {}, passives: {},
+      equip: { weapon: heroBaseEquip(h), armor: null }, bonusDmgMult: 1,
       dashCd: 0, dashCdMax: 2.4, dashTime: 0, dashDir: new THREE.Vector3(1, 0, 0), dashTrail: 0, dashRequested: false,
+      // Активная способность, прыжки/двойной прыжок, подкат и «нырок» (mechanics.js).
+      abilityCd: 0, abilityCdMax: 1, jumpsLeft: 2, maxJumps: 2, airJumps: 0, airTime: 0,
+      slideTime: 0, slideCd: 0, slideCdMax: 1.5, slideDir: new THREE.Vector3(1, 0, 0), slideTrail: 0, moveX: 0, moveZ: 0,
+      diveCd: 0, diving: false,
       yOff: 0, vy: 0, pushVX: 0, pushVZ: 0
     };
-    this.applyHeroStats(p);
+    this.recalcPlayerStats(p, false);
+    p.jumpsLeft = p.maxJumps;
+    p.abilityCd = 0;
     return p;
   }
 
   applyHeroStats(p) {
     const h = p.hero, lv = this.meta.levels;
-    p.maxHp = h.hp + (lv.vitality || 0) * 15;
+    const mods = (h && h.mods) || {};
+    p.maxHp = h.hp + (lv.vitality || 0) * 15 + (mods.hp || 0);
     p.hp = p.maxHp;
-    p.moveSpeed = h.speed * (1 + 0.04 * (lv.agility || 0));
-    p.damageMult = h.damage * (1 + 0.08 * (lv.might || 0));
-    p.critChance = h.crit + 0.04 * (lv.fortune || 0);
-    p.pickupRadius = h.pickup * (1 + 0.15 * (lv.magnet || 0));
-    p.goldMult = 1 + 0.12 * (lv.fortune || 0);
+    p.moveSpeed = h.speed * (1 + 0.04 * (lv.agility || 0)) * (mods.moveMult || 1);
+    p.damageMult = h.damage * (1 + 0.08 * (lv.might || 0)) * (mods.damage || 1);
+    p.critChance = h.crit + 0.04 * (lv.fortune || 0) + (mods.crit || 0);
+    p.pickupRadius = h.pickup * (1 + 0.15 * (lv.magnet || 0)) * (mods.pickupMult || 1);
+    p.goldMult = (1 + 0.12 * (lv.fortune || 0)) * (mods.goldMult || 1);
     p.revives = lv.revive || 0;
+    // Пассивка героя: базовая броня, реген, ускоренный рывок и перезарядка способности.
+    p.armorBase = mods.armorTake || 1;
+    p.heroRegen = mods.regen || 0;
+    p.dashCdMult = mods.dashCdMult || 1;
+    p.cdrMult = mods.cdrMult || 1;
+  }
+
+  /* ------------------------------ Экипировка, статы и сундуки с лутом ------------------------------ */
+  // Полный пересчёт статов героя: база + мета-улучшения + пассивные дары + экипировка.
+  // Пассивки применяются заново к чистым статам, поэтому смена экипировки ничего не теряет.
+  recalcPlayerStats(p, keepRatio = true) {
+    if (!p) return;
+    const oldMax = Math.max(1, p.maxHp || 1);
+    const ratio = clamp((p.hp || oldMax) / oldMax, 0, 1);
+    const prevRevives = p.revives;
+    this.applyHeroStats(p);
+    if (keepRatio) p.revives = Math.max(0, Math.floor(Number.isFinite(prevRevives) ? prevRevives : p.revives));
+    p.armor = p.armorBase || 1;
+    p.attackSpeedMult = 1;
+    p.critMult = 1.8;
+    p.regen = p.heroRegen || 0;
+    p.dashCdMax = 2.4 * (p.dashCdMult || 1);
+    // Перезарядка активной способности: база героя × модификатор героя × бонус скорости атаки.
+    if (p.hero && p.hero.ability) p.abilityCdMax = Math.max(2, p.hero.ability.cooldown * (p.cdrMult || 1));
+    if (p.abilityCd > p.abilityCdMax) p.abilityCd = p.abilityCdMax;
+    for (const [id, lvl] of Object.entries(p.passives || {})) {
+      const def = PASSIVES[id];
+      if (!def || !(lvl > 0)) continue;
+      for (let i = 0; i < lvl; i++) def.apply(p);
+    }
+    p.damageMult *= (p.bonusDmgMult || 1);
+    const eq = p.equip || {};
+    for (const slot of ["weapon", "armor"]) {
+      const it = eq[slot];
+      if (!it) continue;
+      const s = it.stats || {};
+      if (s.dmg) p.damageMult *= 1 + s.dmg;
+      if (s.atkSpeed) p.attackSpeedMult *= 1 + s.atkSpeed;
+      if (s.move) p.moveSpeed *= 1 + s.move;
+      if (s.hp) p.maxHp += s.hp;
+      if (s.crit) p.critChance += s.crit;
+      if (s.critMult) p.critMult += s.critMult;
+      if (s.pickup) p.pickupRadius *= 1 + s.pickup;
+      if (s.regen) p.regen += s.regen;
+      if (s.armorTake) p.armor *= s.armorTake;
+    }
+    p.critChance = clamp(p.critChance, 0, 0.85);
+    p.maxHp = Math.max(1, Math.round(p.maxHp));
+    if (keepRatio) p.hp = clamp(Math.round(ratio * p.maxHp), 1, p.maxHp);
+    else p.hp = p.maxHp;
+  }
+
+  resolveEquipItem(id, h) {
+    if (!id) return null;
+    if (EQUIP_BY_ID[id]) return EQUIP_BY_ID[id];
+    const base = heroBaseEquip(h);
+    return base && base.id === id ? base : null;
+  }
+
+  // Обновляет 3D-модель оружия в руке героя под текущую экипировку.
+  refreshPlayerTool(p, force = false) {
+    if (!p) return;
+    const eq = p.equip || {};
+    const tt = (eq.weapon && eq.weapon.tool) || (p.hero && p.hero.tool) || "hammer";
+    if (!force && p.tool && p.toolType === tt) return;
+    const mount = p.toolMount || (p.tool && p.tool.parent) || null;
+    p.toolType = tt;
+    if (!mount) return;
+    const old = p.tool;
+    const next = this.buildHeroTool(p.hero, tt);
+    if (old && old.parent) old.parent.remove(old);
+    next.position.set(0, 0, 0);
+    next.rotation.set(0, 0, 0);
+    mount.add(next);
+    p.tool = next;
+    p.toolOrb = next.userData.orb || null;
+  }
+
+  // Случайный предмет экипировки для сундука. Чем выше этап — тем выше шанс редких вещей.
+  rollEquipItem() {
+    const sIdx = Math.max(0, (this.stage || 1) - 1);
+    const tier = { common: 0, rare: 1, epic: 2, legendary: 3 };
+    const p = this.player;
+    const eq = (p && p.equip) || {};
+    const wantKind = Math.random() < 0.5 ? "weapon" : "armor";
+    const pool = EQUIP_ITEMS.filter((it) => it.kind === wantKind);
+    let chosen = pool[0];
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let total = 0;
+      const weights = pool.map((it) => {
+        const t = tier[it.rarity] || 0;
+        const w = (RARITY_WEIGHT[it.rarity] || 1) * (1 + sIdx * 0.09 * t);
+        total += w;
+        return w;
+      });
+      let roll = Math.random() * total;
+      chosen = pool[pool.length - 1];
+      for (let i = 0; i < pool.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) { chosen = pool[i]; break; }
+      }
+      const cur = eq[wantKind];
+      if (!cur || cur.id !== chosen.id || attempt >= 5) return chosen;
+    }
+    return chosen;
+  }
+
+  equipItem(item) {
+    const p = this.player;
+    if (!p || !item) return;
+    if (!p.equip) p.equip = { weapon: null, armor: null };
+    const slot = item.kind === "armor" ? "armor" : "weapon";
+    p.equip[slot] = item;
+    if (slot === "weapon") this.refreshPlayerTool(p);
+    this.recalcPlayerStats(p, true);
+    const hex = parseInt(String(item.color || EQUIP_RARITY_COLOR[item.rarity] || "#ffe08a").replace("#", ""), 16) || 0xffe08a;
+    this.spawnFloatingText(p.pos.x, 4.0, p.pos.z, item.name + "!", "heal");
+    this.ringEffect(p.pos.x, p.pos.z, hex, 4.2, 0.5, { opacity: 0.85, from: 0.15 });
+    this.burst(p.pos.x, 1.5, p.pos.z, hex, 18, { speed: 6.5, up: 8, size: 0.16, life: 0.6 });
+    this.updateHUD(true);
+  }
+
+  // Экран выбора: взять найденный предмет или оставить текущую экипировку.
+  openEquipChoice(item) {
+    const p = this.player;
+    if (!p || !item) return;
+    if (!p.equip) p.equip = { weapon: null, armor: null };
+    const slot = item.kind === "armor" ? "armor" : "weapon";
+    const cur = p.equip[slot] || (slot === "weapon" ? heroBaseEquip(p.hero) : null);
+    const curText = cur ? `${cur.name}: ${equipDesc(cur) || "без бонусов"}` : "пусто";
+    const descNew = `${equipDesc(item) || "Без бонусов"}<br><span class="card-current">Сейчас: ${curText}</span>`;
+    this.upgradeChoices = [
+      {
+        type: "equip", id: item.id, rarity: item.rarity, icon: item.icon, title: item.name,
+        desc: descNew, tag: slot === "armor" ? "НАДЕТЬ БРОНЮ" : "ВЗЯТЬ ОРУЖИЕ", curLvl: 0, maxLvl: 0, isNew: true
+      },
+      {
+        type: "skip", id: "skip", rarity: "common", icon: "coin", title: "Оставить как есть",
+        desc: "Не менять экипировку. Взамен: <b>+25 золота</b> и <b>+100 очков</b>.",
+        tag: "ПРОПУСТИТЬ", curLvl: 0, maxLvl: 0, isNew: false
+      }
+    ];
+    this.openUpgradeScreen("equip");
+  }
+
+  setInteractHint(on, text) {
+    this._hintOn = !!on;
+    const el = $("interact-hint");
+    if (!el) return;
+    el.classList.toggle("is-on", !!on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+    // Текст подсказки меняется в зависимости от объекта: сундук или проклятый обелиск.
+    const label = el.querySelector("span");
+    const curse = text === "проклясть обелиск";
+    const txt = on ? (text || "открыть сундук") : "";
+    if (label) label.textContent = txt || "открыть сундук";
+    el.classList.toggle("is-curse", curse && !!on);
+    this._hintText = txt;
+  }
+
+  updateLootChests(dt, menuMode = false) {
+    const list = this.lootChests || [];
+    const now = performance.now() * 0.001;
+    const p = this.player;
+    let nearest = null, nearestD = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (!c) continue;
+      if (c.mesh) {
+        if (c.opened) {
+          c.openT = Math.min(1, (c.openT || 0) + dt * 3.6);
+          const k = 1 - Math.pow(1 - c.openT, 3);
+          if (c.lid) c.lid.rotation.x = -1.42 * k;
+          if (c.glowMat) c.glowMat.opacity = Math.max(0, 0.5 * (1 - c.openT));
+          if (c.glow) c.glow.visible = c.openT < 1;
+        } else {
+          const pulse = 0.5 + 0.5 * Math.sin(now * 2.6 + (c.phase || 0));
+          if (c.glowMat) c.glowMat.opacity = 0.28 + 0.3 * pulse;
+          if (c.glow) {
+            c.glow.visible = true;
+            c.glow.scale.setScalar(2.3 + 0.32 * pulse);
+          }
+          if (c.lid && Math.abs(c.lid.rotation.x) > 0.001) c.lid.rotation.x = 0;
+        }
+      }
+      if (!menuMode && p && p.alive && !c.opened && this.state === "playing") {
+        const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z);
+        if (d < 3.0 && d < nearestD) { nearestD = d; nearest = c; }
+      }
+    }
+    this._nearChest = nearest;
+    if (menuMode || this.state !== "playing") {
+      if (this._hintOn) this.setInteractHint(false);
+      return;
+    }
+    if (nearest && this.state === "playing") {
+      // Вплотную — открываем сразу; чуть дальше — подсказка «E».
+      // На тач-устройствах клавиши E нет, поэтому радиус автоподбора шире.
+      const autoR = document.body.classList.contains("is-touch") ? 3.0 : 2.15;
+      if (nearestD < autoR) {
+        this.openLootChest(nearest);
+        return;
+      }
+      if (!this._hintOn || this._hintText !== "открыть сундук") this.setInteractHint(true);
+    } else if (this._nearObelisk) {
+      // Рядом проклятый обелиск (mechanics.js): подсказываем, что E его активирует.
+      if (!this._hintOn || this._hintText !== "проклясть обелиск") this.setInteractHint(true, "проклясть обелиск");
+    } else if (this._hintOn) {
+      this.setInteractHint(false);
+    }
+  }
+
+  tryOpenNearestChest() {
+    if (this.state !== "playing" || !this.player || !this.player.alive) return false;
+    const p = this.player;
+    let best = null, bestD = Infinity;
+    for (const c of this.lootChests || []) {
+      if (!c || c.opened) continue;
+      const d = Math.hypot(p.pos.x - c.x, p.pos.z - c.z);
+      if (d < 3.1 && d < bestD) { bestD = d; best = c; }
+    }
+    if (!best) {
+      // Сундука рядом нет — пробуем активировать проклятый обелиск.
+      return !!(this.tryActivateObelisk && this.tryActivateObelisk());
+    }
+    this.openLootChest(best);
+    return true;
+  }
+
+  openLootChest(chest) {
+    if (!chest || chest.opened) return;
+    const p = this.player;
+    if (!p || !p.alive || this.state !== "playing") return;
+    chest.opened = true;
+    chest.openT = 0.001;
+    this._nearChest = null;
+    this.setInteractHint(false);
+    const cx = chest.x, cz = chest.z;
+    this.score += 100;
+    SFX.chest();
+    this.addShake(0.3);
+    this.burst(cx, 0.9, cz, 0xffd166, 22, { speed: 7.5, up: 10, size: 0.19, life: 0.75 });
+    this.burst(cx, 0.9, cz, 0xfff3c4, 10, { speed: 4.5, up: 11, size: 0.15, life: 0.85 });
+    this.ringEffect(cx, cz, 0xffd166, 4.6, 0.55, { opacity: 0.95, from: 0.1 });
+    this.spawnFloatingText(cx, 2.6, cz, "+100", "coin");
+    const item = this.rollEquipItem();
+    if (item && item.kind === "armor" && p.equip && !p.equip.armor) {
+      this.equipItem(item);
+      this.sfx("pickup");
+      this.saveRunSnapshot();
+    } else {
+      this.openEquipChoice(item);
+    }
+  }
+
+  // Восстанавливает открытые сундуки после загрузки сохранения (флаги по индексам).
+  restoreOpenedChests(flags) {
+    if (!Array.isArray(flags)) return;
+    const list = this.lootChests || [];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (!c || flags[i] !== 1) continue;
+      c.opened = true;
+      c.openT = 1;
+      if (c.lid) c.lid.rotation.x = -1.42;
+      if (c.glowMat) c.glowMat.opacity = 0;
+      if (c.glow) c.glow.visible = false;
+    }
+  }
+
+  // Время внутри текущего этапа (секунды от 0 до STAGE_DURATION).
+  getStageTime() {
+    const stage = Math.max(1, this.stage || 1);
+    return Math.max(0, (this.time || 0) - (stage - 1) * STAGE_DURATION);
+  }
+
+  // Убирает врагов и боссов прошлого этапа (герой, его оружие и лут остаются).
+  clearStageEnemies() {
+    for (const e of this.enemies || []) {
+      if (!e || !e.group) continue;
+      this.scene.remove(e.group);
+      e.group.traverse((n) => {
+        if (!n.isMesh) return;
+        const mats = Array.isArray(n.material) ? n.material : [n.material];
+        for (const m of mats) {
+          if (!m || (this.sharedMats && this.sharedMats.has(m)) || (m.userData && m.userData.fxPool)) continue;
+          if (m.isMeshBasicMaterial) m.dispose?.();
+        }
+      });
+    }
+    this.enemies = [];
+    this.activeBoss = null;
+    this.hideBossBar();
   }
 
   /* ------------------------------ Герои в меню ------------------------------ */
   renderHeroPicks() {
     const box = $("hero-picks");
     if (!box) return;
-    box.innerHTML = HERO_LIST.map((h) => `
+    box.innerHTML = HERO_LIST.map((h, i) => `
       <button class="hero-pick" type="button" data-hero="${h.id}" style="--pick-color:${h.color}" aria-pressed="false" title="${h.blurb}">
         <span class="hero-pick-ico">${iconSvg(h.icon)}</span>
         <span class="hero-pick-text">
-          <span class="hero-pick-name">${h.name}</span>
-          <span class="hero-pick-title">${h.title}</span>
+          <span class="hero-pick-name">${h.name}<span class="hero-pick-key">${i + 1}</span></span>
+          <span class="hero-pick-title">${h.title} • ${h.ability ? h.ability.name : ""}</span>
           <span class="hero-pick-bonus">${h.bonus}</span>
         </span>
       </button>`).join("");
@@ -746,7 +1177,8 @@ class Game {
   }
 
   selectHero(id) {
-    if (!HEROES[id] || id === this.selectedHero || this.state !== "menu") return;
+    if (!HEROES[id] || id === this.selectedHero) return;
+    if (this.state !== "menu" && this.state !== "choose") return;
     this.selectedHero = id;
     try { localStorage.setItem("bonkfell_hero", id); } catch { /* ignore */ }
     SFX.pickup();
@@ -754,11 +1186,58 @@ class Game {
     this.updateHeroUI();
   }
 
+  /* ------------------------------ Выбор героя перед забегом ------------------------------ */
+  openHeroSelect() {
+    if (this.state !== "menu") return;
+    SFX.ensure();
+    SFX.click ? SFX.click() : SFX.pickup();
+    this.setState("choose");
+    this.updateHeroUI();
+  }
+  closeHeroSelect() {
+    if (this.state !== "choose") return;
+    SFX.pickup();
+    this.setState("menu");
+    this.updateMenuBest();
+    this.updateContinueUI();
+    this.updateHeroUI();
+  }
+
+  /* ------------------------------ Живые эффекты главного меню ------------------------------ */
+  initMenuFx() {
+    const fx = $("menu-fx");
+    if (!fx || fx.dataset.ready) return;
+    fx.dataset.ready = "1";
+    const spots = [
+      [13, 40, -18, 11, 0], [21, 28, 22, 9, 1.5], [29, 45, -14, 12, 3],
+      [7, 57, 26, 10, 4.5], [36, 31, 16, 13, 2.2], [45, 22, -20, 12, 5],
+      [55, 24, 18, 14, 1], [64, 30, -16, 11, 6], [73, 42, 20, 13, 3.5],
+      [83, 35, -22, 12, 2.8], [89, 52, 16, 10, 5.5], [68, 63, -18, 14, 0.8],
+      [25, 69, 20, 12, 4.2], [78, 73, -20, 13, 2]
+    ];
+    spots.forEach(([x, y, dx, dur, delay], i) => {
+      const m = document.createElement("i");
+      m.className = "menu-mote" + (i % 3 === 1 ? " is-cyan" : "");
+      m.style.left = x + "%";
+      m.style.top = y + "%";
+      m.style.setProperty("--dx", dx + "px");
+      m.style.setProperty("--dur", dur + "s");
+      m.style.setProperty("--delay", delay + "s");
+      fx.appendChild(m);
+    });
+  }
+
   updateHeroUI() {
     const h = HEROES[this.selectedHero] || HEROES.bjorn;
     const name = $("hero-name"); if (name) name.textContent = h.name;
     const title = $("hero-title"); if (title) title.textContent = h.title;
     const crest = $("hero-crest-icon"); if (crest) crest.innerHTML = iconSvg(h.icon);
+    // Активная способность героя в HUD.
+    if (h.ability) {
+      const abIcon = $("ability-ico"); if (abIcon) abIcon.innerHTML = iconSvg(h.ability.icon);
+      const abName = $("ability-name"); if (abName) abName.textContent = h.ability.name.toUpperCase();
+      const abBox = $("ability-box"); if (abBox) abBox.title = `${h.ability.name} (Q / ПКМ): ${h.ability.desc}`;
+    }
     document.querySelectorAll(".hero-pick").forEach((btn) => {
       const on = btn.dataset.hero === h.id;
       btn.classList.toggle("is-selected", on);
@@ -774,7 +1253,7 @@ class Game {
 
   /* ------------------------------ Кузница ------------------------------ */
   openForge() {
-    if (this.state !== "menu") return;
+    if (this.state !== "menu" && this.state !== "achievements") return;
     this.setState("forge");
     this.renderForge();
   }
@@ -826,6 +1305,226 @@ class Game {
     this.updateHeroUI();
   }
 
+  /* ------------------------------ Достижения ------------------------------ */
+  openAchievements() {
+    if (this.state !== "menu") return;
+    SFX.ensure();
+    this.setState("achievements");
+    this.renderAchievements();
+  }
+  closeAchievements() {
+    if (this.state !== "achievements") return;
+    SFX.pickup();
+    this.setState("menu");
+    this.updateContinueUI();
+  }
+  renderAchievements() {
+    const box = $("achievements-list");
+    if (!box) return;
+    const best = this.best || { score: 0, kills: 0, level: 1, time: 0, won: false };
+    const forgeLevels = Object.values(this.meta.levels || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    const list = [
+      { icon: "sword", name: "Первый бонк", desc: "Победить хотя бы одного врага за забег.", done: best.kills >= 1, val: `Убито за лучший забег: ${best.kills}` },
+      { icon: "shield", name: "Гроза орды", desc: "Убить 100 врагов за один забег.", done: best.kills >= 100, val: `${Math.min(best.kills, 100)} / 100` },
+      { icon: "coin", name: "Богатырь", desc: "Набрать 10 000 очков за забег.", done: best.score >= 10000, val: `${Math.min(best.score, 10000)} / 10 000` },
+      { icon: "plus", name: "Крепкий орешек", desc: "Достичь 25 уровня за забег.", done: best.level >= VICTORY_LEVEL, val: `Ур. ${best.level} / ${VICTORY_LEVEL}` },
+      { icon: "crit", name: "Легенда арены", desc: "Одержать победу над финальным боссом.", done: !!best.won, val: best.won ? "Победа одержана" : "Ещё впереди" },
+      { icon: "hourglass", name: "Кузнец", desc: "Купить вечное улучшение в кузнице.", done: forgeLevels >= 1, val: `Улучшений куплено: ${forgeLevels}` }
+    ];
+    const doneCount = list.filter((a) => a.done).length;
+    const count = $("achievements-count");
+    if (count) count.textContent = `${doneCount} / ${list.length}`;
+    box.innerHTML = list.map((a) => `
+      <article class="ach-card ${a.done ? "is-done" : ""}">
+        <span class="ach-ico">${iconSvg(a.icon)}</span>
+        <div class="ach-info">
+          <strong class="ach-name">${a.name}</strong>
+          <span class="ach-desc">${a.desc}</span>
+          <span class="ach-progress">${a.val}</span>
+        </div>
+        <span class="ach-state">${a.done ? "ПОЛУЧЕНО" : "ЗАКРЫТО"}</span>
+      </article>`).join("");
+  }
+
+  /* ------------------------------ Меню: тосты и выход ------------------------------ */
+  showMenuToast(text) {
+    const el = $("menu-toast");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add("is-on");
+    clearTimeout(this._menuToastTimer);
+    this._menuToastTimer = setTimeout(() => el.classList.remove("is-on"), 3200);
+  }
+  exitGame() {
+    SFX.pickup();
+    try { window.close(); } catch { /* ignore */ }
+    // Если браузер не дал закрыть вкладку — подскажем, что делать.
+    setTimeout(() => this.showMenuToast("Если окно не закрылось — закрой вкладку (Ctrl+W) или нажми Alt+F4."), 180);
+  }
+
+  /* ------------------------------ Сохранение забега ------------------------------ */
+  saveRunSnapshot() {
+    const p = this.player;
+    if (!p || !p.alive) return;
+    if (this.state !== "playing" && this.state !== "paused") return;
+    const weapons = {};
+    const evolved = [];
+    for (const [id, w] of Object.entries(p.weapons || {})) {
+      weapons[id] = w.level;
+      if (w.evolved) evolved.push(id);
+    }
+    const snap = {
+      v: 2,
+      evolved,
+      savedAt: Date.now(),
+      time: this.time, score: this.score, kills: this.kills, wave: this.wave,
+      stage: Math.max(1, this.stage || 1),
+      waveTimer: this.waveTimer, spawnTimer: this.spawnTimer, chestTimer: this.chestTimer,
+      bossTimer: this.bossTimer, nextBossIndex: this.nextBossIndex, bossCount: this.bossCount,
+      runCoins: this.runCoins, isEndless: !!this.isEndless, won: !!this.won,
+      curseLevel: Math.max(0, this.curseLevel || 0),
+      xpNeeded: this.xpNeeded, hero: this.selectedHero,
+      chests: (this.lootChests || []).map((c) => (c && c.opened ? 1 : 0)),
+      player: {
+        hp: p.hp, maxHp: p.maxHp, xp: p.xp, level: p.level,
+        moveSpeed: p.moveSpeed, damageMult: p.damageMult, critChance: p.critChance, critMult: p.critMult,
+        attackSpeedMult: p.attackSpeedMult, pickupRadius: p.pickupRadius, armor: p.armor, regen: p.regen,
+        goldMult: p.goldMult, revives: p.revives,
+        bonusDmgMult: p.bonusDmgMult || 1,
+        equip: {
+          weapon: (p.equip && p.equip.weapon && p.equip.weapon.id) || null,
+          armor: (p.equip && p.equip.armor && p.equip.armor.id) || null
+        },
+        pos: { x: p.pos.x, z: p.pos.z },
+        weapons, passives: { ...(p.passives || {}) }
+      }
+    };
+    try { localStorage.setItem(RUN_SAVE_KEY, JSON.stringify(snap)); } catch { /* ignore */ }
+    this.updateContinueUI();
+  }
+  loadRunSnapshot() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RUN_SAVE_KEY) || "null");
+      if (raw && (raw.v === 1 || raw.v === 2) && raw.player && typeof raw.time === "number") return raw;
+    } catch { /* ignore */ }
+    return null;
+  }
+  clearRunSnapshot() {
+    try { localStorage.removeItem(RUN_SAVE_KEY); } catch { /* ignore */ }
+    this.updateContinueUI();
+  }
+  updateContinueUI() {
+    const btn = $("btn-menu-continue");
+    if (!btn) return;
+    const has = !!this.loadRunSnapshot();
+    btn.classList.toggle("is-empty", !has);
+    btn.title = has ? "Продолжить (F2)" : "Продолжить (F2) — сохранённого забега пока нет";
+  }
+  continueRun() {
+    if (this.state !== "menu") return false;
+    const snap = this.loadRunSnapshot();
+    if (!snap) {
+      this.showMenuToast("Сохранённого забега нет — выбери «Новый забег».");
+      return false;
+    }
+    SFX.ensure();
+    const heroId = HEROES[snap.hero] ? snap.hero : this.selectedHero;
+    this.selectedHero = heroId;
+    try { localStorage.setItem("bonkfell_hero", heroId); } catch { /* ignore */ }
+    const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
+    this.resetRun(false);
+    this.isEndless = !!snap.isEndless;
+    this.won = !!snap.won;
+    this.stage = Math.max(1, Math.floor(Number(snap.stage) || 1));
+    this.time = Math.max(0, Number(snap.time) || 0);
+    this.score = Math.max(0, Math.floor(Number(snap.score) || 0));
+    this.kills = Math.max(0, Math.floor(Number(snap.kills) || 0));
+    this.wave = Math.max(1, Math.floor(Number(snap.wave) || 1));
+    // resetRun() спавнит стартовую волну для этапа 1; для продолжения восстанавливаем состояние.
+    this.clearStageEnemies();
+    for (const pk of this.pickups) { if (pk.mesh) this.scene.remove(pk.mesh); }
+    this.pickups = [];
+    for (const pr of this.projectiles) { if (pr.group) this.scene.remove(pr.group); }
+    this.projectiles = [];
+    for (const fx of this.effects) this.removeEffect(fx);
+    this.effects = [];
+    if (this.buildWorld && this.worldStage !== this.stage) this.buildWorld();
+    this.restoreOpenedChests(snap.chests);
+    this.waveTimer = Math.max(0, Number(snap.waveTimer) || 0);
+    this.spawnTimer = Math.max(0.35, Number(snap.spawnTimer) || 1);
+    this.chestTimer = Math.max(2, Number(snap.chestTimer) || 20);
+    this.bossTimer = Number.isFinite(Number(snap.bossTimer)) ? Number(snap.bossTimer) : -1;
+    this.nextBossIndex = clamp(Math.floor(Number(snap.nextBossIndex) || 0), 0, BOSSES.length);
+    this.bossCount = Math.max(0, Math.floor(Number(snap.bossCount) || 0));
+    this.runCoins = Math.max(0, Math.floor(Number(snap.runCoins) || 0));
+    // Проклятия забега из сохранения (совместимо со старыми снапшотами).
+    this.curseLevel = Math.max(0, Math.floor(Number(snap.curseLevel) || 0));
+    const p = this.player;
+    const sp = snap.player;
+    p.level = Math.max(1, Math.floor(Number(sp.level) || 1));
+    this.xpNeeded = Math.max(1, Number(snap.xpNeeded) || xpForLevel(p.level));
+    p.xp = clamp(Number(sp.xp) || 0, 0, this.xpNeeded - 0.001);
+    p.passives = {};
+    for (const [id, lvl] of Object.entries(sp.passives || {})) {
+      if (PASSIVES[id] && lvl > 0) p.passives[id] = Math.floor(lvl);
+    }
+    // Экипировка и пересчёт статов (совместимо со старыми сохранениями v1 без экипировки).
+    const eq = sp.equip || {};
+    p.equip = {
+      weapon: this.resolveEquipItem(eq.weapon, p.hero) || heroBaseEquip(p.hero),
+      armor: this.resolveEquipItem(eq.armor, p.hero)
+    };
+    // Совместимость со старыми сохранениями v1: оружие героя по умолчанию.
+    if (!p.equip.weapon) p.equip.weapon = heroBaseEquip(p.hero);
+    p.bonusDmgMult = Math.max(0.01, num(sp.bonusDmgMult, 1));
+    this.recalcPlayerStats(p, false);
+    if (snap.v === 1 && sp.damageMult) {
+      const legacyDmg = num(sp.damageMult, p.damageMult);
+      if (p.damageMult > 0) {
+        p.bonusDmgMult *= legacyDmg / p.damageMult;
+        this.recalcPlayerStats(p, false);
+      }
+    }
+    this.refreshPlayerTool(p, false);
+    p.maxHp = Math.max(1, Math.round(p.maxHp));
+    p.hp = clamp(Number(sp.hp) || p.maxHp, 1, p.maxHp);
+    p.revives = Math.max(0, Math.floor(num(sp.revives, p.revives)));
+    p.weapons = {};
+    if (this.orbitGroup) { this.scene.remove(this.orbitGroup); this.orbitGroup = null; this.orbitBlades = []; }
+    let hasWeapon = false;
+    for (const [id, lvl] of Object.entries(sp.weapons || {})) {
+      const def = WEAPONS[id];
+      if (!def) continue;
+      const L = clamp(Math.floor(Number(lvl) || 1), 1, def.maxLvl);
+      this.addWeapon(id, 1);
+      for (let i = 1; i < L; i++) this.addWeapon(id, 1);
+      hasWeapon = true;
+    }
+    if (!hasWeapon) this.addWeapon(p.hero.weapon, 1);
+    // Возвращаем эволюции оружия из сохранения.
+    if (Array.isArray(snap.evolved)) {
+      for (const id of snap.evolved) {
+        if (p.weapons[id] && typeof EVOLUTIONS !== "undefined" && EVOLUTIONS[id]) {
+          p.weapons[id].evolved = true;
+          if (id === "orbit" && this.syncOrbit) this.syncOrbit();
+        }
+      }
+    }
+    if (sp.pos) {
+      const px = clamp(num(sp.pos.x, 0), -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
+      const pz = clamp(num(sp.pos.z, 0), -ARENA_RADIUS + 2, ARENA_RADIUS - 2);
+      p.pos.set(px, 0, pz);
+      p.group.position.set(px, 0, pz);
+    }
+    this.setState("playing");
+    this.updateHeroUI();
+    this.updateHUD(true);
+    this.clock.getDelta();
+    this.showBanner("ЗАБЕГ ПРОДОЛЖЕН", fmtTime(this.time), this.isEndless ? "Бесконечная орда всё ещё ждёт." : "Орда не ждала — но ты вернулся!");
+    this.saveRunSnapshot();
+    return true;
+  }
+
   /* ------------------------------ Старт / пауза / финал ------------------------------ */
   bankRunCoins() {
     const earned = this.runCoins;
@@ -838,15 +1537,27 @@ class Game {
     return earned;
   }
 
-  startGame() {
+  startGame(endless = false) {
     SFX.ensure();
     if (this.state === "playing" || this.state === "paused" || this.state === "levelup") this.bankRunCoins();
+    // Если в меню остался незавершённый забег — забираем его золото при старте нового.
+    if (this.state === "menu" || this.state === "choose") {
+      const snap = this.loadRunSnapshot();
+      if (snap && snap.runCoins > 0) {
+        this.meta.coins += Math.floor(snap.runCoins);
+        this.saveMeta();
+        this.updateCoinsUI();
+      }
+    }
+    this.clearRunSnapshot();
     this.resetRun(false);
+    this.isEndless = !!endless;
     this.setState("playing");
     this.updateHeroUI();
     this.updateHUD(true);
     this.clock.getDelta();
-    this.showBanner("ВОЛНА", "1", "Твари уже бегут. Держись!");
+    if (endless) this.showBanner("БЕСКОНЕЧНЫЙ РЕЖИМ", "В БОЙ!", "Боссы будут возвращаться. Сколько протянешь?");
+    else this.showBanner("ЭТАП 1", "В БОЙ!", "Сундуки с добычей разбросаны по арене. Открой их и собери экипировку!");
   }
 
   pauseGame() {
@@ -855,6 +1566,7 @@ class Game {
     const pt = $("pause-time"); if (pt) pt.textContent = fmtTime(this.time);
     const pl = $("pause-level"); if (pl) pl.textContent = String(this.player?.level || 1);
     const pk = $("pause-kills"); if (pk) pk.textContent = String(this.kills);
+    this.saveRunSnapshot();
   }
   resumeGame() {
     if (this.state !== "paused") return;
@@ -866,10 +1578,18 @@ class Game {
     else if (this.state === "paused") this.resumeGame();
   }
   goToMenu() {
-    this.bankRunCoins();
+    const activeRun = (this.state === "playing" || this.state === "paused" || this.state === "levelup") && this.player && this.player.alive;
+    if (activeRun) {
+      // Оставляем забег в сохранении — его можно будет продолжить из меню.
+      this.saveRunSnapshot();
+    } else {
+      this.bankRunCoins();
+      this.clearRunSnapshot();
+    }
     this.resetRun(true);
     this.setState("menu");
     this.updateMenuBest();
+    this.updateContinueUI();
     this.updateHeroUI();
   }
 
@@ -896,6 +1616,7 @@ class Game {
     this.setState("gameover");
     SFX.die();
     const earned = this.bankRunCoins();
+    this.clearRunSnapshot();
     const isNew = this.saveBest();
     const quip = $("gameover-quip");
     if (quip) quip.textContent = pick([
@@ -916,6 +1637,7 @@ class Game {
     this.setState("victory");
     SFX.victory();
     const earned = this.bankRunCoins();
+    this.clearRunSnapshot();
     const isNew = this.saveBest();
     const quip = $("victory-quip");
     if (quip) quip.textContent = byLevel
@@ -965,13 +1687,27 @@ class Game {
     for (const [id, w] of Object.entries(p.weapons || {})) {
       const def = WEAPONS[id];
       if (!def) continue;
-      items.push({ id: "w_" + id, name: def.name, color: def.color, icon: def.icon, count: w.level, kind: "weapon" });
+      const evo = w.evolved && typeof EVOLUTIONS !== "undefined" ? EVOLUTIONS[id] : null;
+      items.push({
+        id: "w_" + id + (evo ? "_evo" : ""), name: evo ? evo.name : def.name,
+        color: evo ? "#ffd166" : def.color, icon: evo ? (evo.icon || def.icon) : def.icon,
+        count: w.level, kind: "weapon"
+      });
     }
     for (const [id, lvl] of Object.entries(p.passives || {})) {
       if (!lvl) continue;
       const def = PASSIVES[id];
       if (!def) continue;
       items.push({ id: "p_" + id, name: def.name, color: def.color, icon: def.icon, count: lvl, kind: "passive" });
+    }
+    const eq = p.equip || {};
+    if (eq.weapon && !eq.weapon.base) {
+      const it = eq.weapon;
+      items.push({ id: "e_" + it.id, name: it.name, color: it.color || EQUIP_RARITY_COLOR[it.rarity] || "#ffe08a", icon: it.icon || "hammer", count: 1, kind: "equip" });
+    }
+    if (eq.armor) {
+      const it = eq.armor;
+      items.push({ id: "e_" + it.id, name: it.name, color: it.color || EQUIP_RARITY_COLOR[it.rarity] || "#ffe08a", icon: it.icon || "shield", count: 1, kind: "equip" });
     }
     return items;
   }
@@ -1008,8 +1744,14 @@ class Game {
     const coins = $("hud-coins"); if (coins) coins.textContent = String(this.runCoins);
     const timer = $("hud-timer"); if (timer) timer.textContent = fmtTime(this.time);
 
+    const stage = Math.max(1, Math.floor(this.stage || 1));
+    const stageT = this.getStageTime();
     const wave = $("wave-label");
-    if (wave) wave.textContent = this.isEndless ? `ВОЛНА ${this.wave} • БЕСКОНЕЧНО` : `ВОЛНА ${Math.min(this.wave, MAX_WAVES)} / ${MAX_WAVES}`;
+    if (wave) {
+      wave.textContent = this.isEndless
+        ? `ЭТАП ${stage} • ВОЛНА ${this.wave} ∞`
+        : `ЭТАП ${stage} • ВОЛНА ${Math.min(this.wave, MAX_WAVES)} / ${MAX_WAVES}`;
+    }
 
     const goal = $("hud-goal");
     if (goal) {
@@ -1019,14 +1761,15 @@ class Game {
         text = `БОСС: ${this.activeBoss.name}`;
         danger = true;
       } else if (this.isEndless) {
-        text = "БЕСКОНЕЧНЫЙ РЕЖИМ";
-      } else if (this.time < RUN_DURATION) {
-        text = `ДО ФИНАЛА ${fmtTime(RUN_DURATION - this.time)}`;
-        danger = RUN_DURATION - this.time <= 30;
+        text = `ЭТАП ${stage} • БЕСКОНЕЧНЫЙ РЕЖИМ`;
+      } else if (stageT < STAGE_DURATION) {
+        text = `ДО КОНЦА ЭТАПА ${fmtTime(STAGE_DURATION - stageT)}`;
+        danger = STAGE_DURATION - stageT <= 30;
       } else {
         text = "ФИНАЛЬНЫЙ БОСС ЖДЁТ";
         danger = true;
       }
+      if ((this.curseLevel || 0) > 0) text += ` • ПРОКЛЯТИЙ: ${this.curseLevel}`;
       goal.textContent = text;
       goal.classList.toggle("is-danger", danger);
     }
@@ -1044,7 +1787,18 @@ class Game {
       dashFill.style.width = pct + "%";
       dashBox.classList.toggle("is-ready", ready);
       dashBox.classList.toggle("is-cooling", !ready);
-      if (dashText) dashText.textContent = ready ? "ГОТОВ" : p.dashCd.toFixed(1) + "с";
+      if (dashText) dashText.textContent = ready ? "SHIFT" : p.dashCd.toFixed(1) + "с";
+    }
+
+    // Активная способность героя (Q / ПКМ): полоска перезарядки и подсказка клавиши.
+    const abFill = $("ability-fill"), abBox = $("ability-box"), abText = $("ability-text");
+    if (abFill && abBox) {
+      const cd = p.abilityCd || 0, cdMax = Math.max(0.1, p.abilityCdMax || 1);
+      const ready = cd <= 0;
+      abFill.style.width = (ready ? 100 : (1 - clamp(cd / cdMax, 0, 1)) * 100) + "%";
+      abBox.classList.toggle("is-ready", ready);
+      abBox.classList.toggle("is-cooling", !ready);
+      if (abText) abText.textContent = ready ? "Q" : cd.toFixed(1) + "с";
     }
 
     const summary = this.getBuildSummary();
@@ -1052,6 +1806,150 @@ class Game {
     if (forceBuild || key !== this.buildKey) {
       this.buildKey = key;
       this.renderBuildChips($("build-list"), summary, "Пока пусто — выбери первый дар", "hud");
+    }
+
+    this.updateMinimap();
+  }
+
+  /* ------------------------------ Мини-карта ------------------------------ */
+  updateMinimap() {
+    const canvas = $("minimap-canvas");
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    // Внутреннее разрешение x2 для чёткости; рисуем в логических 176×176.
+    if (canvas.width !== 352) { canvas.width = 352; canvas.height = 352; canvas._mmScaled = false; }
+    if (!canvas._mmScaled) { ctx.setTransform(2, 0, 0, 2, 0, 0); canvas._mmScaled = true; }
+
+    const S = 176, cx = S / 2, cy = S / 2, mapR = S / 2 - 7;
+    const R = ARENA_RADIUS + 1.2;
+    const k = mapR / R;
+    const wx = (x) => cx + x * k;
+    const wz = (z) => cy + z * k;
+    ctx.clearRect(0, 0, S, S);
+
+    // Фон арены
+    const bg = ctx.createRadialGradient(cx, cy, 6, cx, cy, mapR + 4);
+    bg.addColorStop(0, "#263f5a"); bg.addColorStop(0.68, "#192a41"); bg.addColorStop(1, "#0d1626");
+    ctx.beginPath(); ctx.arc(cx, cy, mapR + 3.5, 0, TAU); ctx.fillStyle = bg; ctx.fill();
+    // Сетка-сектора
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, mapR, 0, TAU); ctx.clip();
+    ctx.strokeStyle = "rgba(160, 205, 235, 0.08)"; ctx.lineWidth = 1;
+    for (let i = -2; i <= 2; i++) {
+      const o = (i / 2.5) * mapR;
+      ctx.beginPath(); ctx.moveTo(cx + o, cy - mapR); ctx.lineTo(cx + o, cy + mapR); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - mapR, cy + o); ctx.lineTo(cx + mapR, cy + o); ctx.stroke();
+    }
+    ctx.restore();
+    // Кольца арены
+    ctx.strokeStyle = "rgba(255, 209, 102, 0.78)"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx, cy, mapR, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 209, 102, 0.2)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, mapR * 0.5, 0, TAU); ctx.stroke();
+
+    // Деревья и камни (с коллизией)
+    const obs = this.obstacles || [];
+    for (let i = 0; i < obs.length; i++) {
+      const o = obs[i];
+      const x = wx(o.x), y = wz(o.z);
+      const rr = Math.max(o.kind === "tree" ? 2.7 : 2.3, o.r * k * 2.0);
+      if (o.kind === "tree") {
+        ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU);
+        ctx.fillStyle = "rgba(84, 190, 112, 0.78)"; ctx.fill();
+        ctx.lineWidth = 1; ctx.strokeStyle = "rgba(9, 32, 20, 0.92)"; ctx.stroke();
+        ctx.beginPath(); ctx.arc(x - rr * 0.24, y - rr * 0.24, rr * 0.4, 0, TAU);
+        ctx.fillStyle = "rgba(172, 240, 170, 0.62)"; ctx.fill();
+      } else {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(0.78);
+        ctx.fillStyle = "rgba(172, 185, 203, 0.84)";
+        ctx.strokeStyle = "rgba(12, 20, 34, 0.92)"; ctx.lineWidth = 1;
+        ctx.fillRect(-rr, -rr, rr * 2, rr * 2); ctx.strokeRect(-rr, -rr, rr * 2, rr * 2);
+        ctx.restore();
+      }
+    }
+
+    // Предметы: сундуки, сердца, монеты, магнит, кристаллы опыта
+    const pks = this.pickups || [];
+    for (let i = 0; i < pks.length; i++) {
+      const pk = pks[i];
+      if (!pk || pk.dead || pk.decorative || !pk.pos) continue;
+      const x = wx(pk.pos.x), y = wz(pk.pos.z);
+      if (pk.kind === "chest") {
+        ctx.save(); ctx.translate(x, y);
+        ctx.shadowColor = "#ffc857"; ctx.shadowBlur = 6;
+        ctx.fillStyle = "#ffd166"; ctx.strokeStyle = "#3a2508"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.rect(-3.2, -2.7, 6.4, 5.4); ctx.fill(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#7a4a25"; ctx.fillRect(-0.8, -2.7, 1.6, 5.4);
+        ctx.restore();
+      } else if (pk.kind === "heart") {
+        const pulse = 1 + Math.sin((pk.age || 0) * 5 + (pk.phase || 0)) * 0.14;
+        ctx.save(); ctx.shadowColor = "#ff7d97"; ctx.shadowBlur = 5; ctx.fillStyle = "#ff7d97";
+        ctx.beginPath(); ctx.arc(x, y, 2.9 * pulse, 0, TAU); ctx.fill();
+        ctx.shadowBlur = 0; ctx.fillStyle = "rgba(255,255,255,0.72)";
+        ctx.beginPath(); ctx.arc(x - 0.8, y - 0.8, 0.9, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (pk.kind === "magnet") {
+        ctx.fillStyle = "#62e9ff"; ctx.strokeStyle = "#0b2a3a"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(x, y, 2.7, 0, TAU); ctx.fill(); ctx.stroke();
+      } else if (pk.kind === "coin") {
+        ctx.fillStyle = "#ffcf5a"; ctx.beginPath(); ctx.arc(x, y, 1.9, 0, TAU); ctx.fill();
+      } else {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = "rgba(98, 233, 255, 0.82)"; ctx.fillRect(-1.6, -1.6, 3.2, 3.2);
+        ctx.restore();
+      }
+    }
+
+    // Враги и босс
+    const es = this.enemies || [];
+    const t = performance.now() * 0.004;
+    for (let i = 0; i < es.length; i++) {
+      const e = es[i];
+      if (!e || !e.alive || !e.pos) continue;
+      const x = wx(e.pos.x), y = wz(e.pos.z);
+      if (e.isBoss) {
+        const rr = Math.max(4.8, (e.radius || 1.8) * k * 1.7);
+        ctx.beginPath(); ctx.arc(x, y, rr + 2.4 + Math.sin(t + i) * 0.8, 0, TAU);
+        ctx.strokeStyle = "rgba(255, 92, 110, 0.8)"; ctx.lineWidth = 1.6; ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU);
+        ctx.fillStyle = "#ff5c6c"; ctx.fill();
+        ctx.strokeStyle = "#2a0a12"; ctx.lineWidth = 1.4; ctx.stroke();
+      } else {
+        const rr = Math.max(2.2, (e.radius || 0.5) * k * 1.45);
+        ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU);
+        ctx.fillStyle = e.elite ? "#ffd166" : (e.type === "bat" ? "#ff8a9a" : "#ff5c6c");
+        ctx.fill();
+        if (e.elite) { ctx.lineWidth = 1.2; ctx.strokeStyle = "#fff0a8"; ctx.stroke(); }
+      }
+    }
+
+    // Игрок: радиус подбора + стрелка по направлению взгляда
+    const p = this.player;
+    if (p && p.alive && p.pos) {
+      const x = wx(p.pos.x), y = wz(p.pos.z);
+      ctx.beginPath(); ctx.arc(x, y, Math.max(6, (p.pickupRadius || 4) * k), 0, TAU);
+      ctx.strokeStyle = "rgba(255, 224, 138, 0.18)"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI - (p.facing || 0));
+      ctx.shadowColor = "#ffd166"; ctx.shadowBlur = 7;
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4); ctx.lineTo(4.8, 4.8); ctx.lineTo(0, 2.5); ctx.lineTo(-4.8, 4.8); ctx.closePath();
+      ctx.fillStyle = "#ffe08a"; ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1.4; ctx.strokeStyle = "#1a1408"; ctx.stroke();
+      ctx.restore();
+    }
+
+    const waveEl = $("minimap-wave");
+    if (waveEl) {
+      const w = Math.max(1, this.wave || 1);
+      const st = Math.max(1, this.stage || 1);
+      waveEl.textContent = this.isEndless
+        ? `ЭТАП ${st} • ${w} ∞`
+        : `ЭТАП ${st} • ${Math.min(w, MAX_WAVES)}/${MAX_WAVES}`;
     }
   }
 

@@ -12,7 +12,7 @@ const WAVE_TAUNTS = {
   6: "Земля дрожит — их всё больше",
   7: "Держись, герой. Осталось немного",
   8: "Ад разверзся. Ещё чуть-чуть!",
-  9: "ФИНАЛЬНЫЙ БОСС УЖЕ РЯДОМ"
+  9: "БОСС ЭТАПА УЖЕ РЯДОМ"
 };
 
 Object.assign(Game.prototype, {
@@ -38,8 +38,38 @@ Object.assign(Game.prototype, {
   updateSpawning(dt) {
     const p = this.player;
 
+    // Переход на следующий этап: время этапа вышло (this.time — общее время забега).
+    let stage = Math.max(1, Math.floor(this.stage || 1));
+    if (this.time >= stage * STAGE_DURATION) {
+      const next = Math.floor(this.time / STAGE_DURATION) + 1;
+      this.stage = next;
+      stage = next;
+      this.wave = 1;
+      this.waveTimer = WAVE_TIME;
+      this.spawnTimer = 0.8;
+      this.bossTimer = BOSS_TIMES[0];
+      this.nextBossIndex = 0;
+      this.bossCount = 0;
+      this.hideBossBar();
+      if (this.clearStageEnemies) this.clearStageEnemies();
+      for (const pr of this.projectiles || []) { if (pr.group) this.scene.remove(pr.group); }
+      this.projectiles = [];
+      for (const fx of this.effects || []) this.removeEffect(fx);
+      this.effects = [];
+      this.chestTimer = Math.max(this.chestTimer, 14);
+      if (this.buildWorld) this.buildWorld();
+      this.showBanner("ЭТАП " + next, "НОВАЯ АРЕНА", `Враги стали сильнее. Сундуков больше — ищи добычу!`);
+      SFX.tone(392, 0.16, "triangle", 0.05, 523);
+      if (this.ringEffect && p) this.ringEffect(p.pos.x, p.pos.z, 0xffd166, 6.5, 0.7, { opacity: 0.9, from: 0.25 });
+      this.updateHUD(true);
+    }
+
+    // Время внутри этапа
+    const stageT = Math.max(0, this.time - (stage - 1) * STAGE_DURATION);
+    const st = stage - 1;
+
     // Волны по 20 секунд
-    const rawWave = Math.floor(this.time / WAVE_TIME) + 1;
+    const rawWave = Math.floor(stageT / WAVE_TIME) + 1;
     const wave = this.isEndless ? rawWave : Math.min(rawWave, MAX_WAVES);
     if (wave !== this.wave) {
       const prev = this.wave;
@@ -51,7 +81,7 @@ Object.assign(Game.prototype, {
       }
     }
 
-    // Боссы по расписанию
+    // Боссы по расписанию (таймер этапа)
     if (this.bossTimer > 0) {
       this.bossTimer -= dt;
       if (this.bossTimer <= 0) {
@@ -80,16 +110,17 @@ Object.assign(Game.prototype, {
       }
     }
 
-    // Обычный спавн врагов
+    // Обычный спавн врагов (с усилением от этапа)
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       const aliveCount = this.enemies.length;
-      if (aliveCount < MAX_ENEMIES) {
-        const batch = 1 + Math.min(4, Math.floor(this.wave / 2.2));
-        const n = Math.min(batch, MAX_ENEMIES - aliveCount);
+      const cap = MAX_ENEMIES + Math.min(40, st * 10);
+      if (aliveCount < cap) {
+        const batch = 1 + Math.min(4, Math.floor(this.wave / 2.2)) + Math.min(3, st);
+        const n = Math.min(batch, cap - aliveCount);
         for (let i = 0; i < n; i++) this.spawnEnemy(this.pickEnemyType());
       }
-      const base = clamp(1.62 - this.wave * 0.12, 0.42, 1.62);
+      const base = clamp(1.62 - this.wave * 0.12 - 0.06 * st, 0.3, 1.62);
       this.spawnTimer = base * rand(0.8, 1.2);
     }
   },

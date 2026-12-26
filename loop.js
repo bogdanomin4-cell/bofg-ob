@@ -7,6 +7,8 @@ Object.assign(Game.prototype, {
   update(dt) {
     // Всплывающие цифры живут по собственному таймеру пула (в т.ч. на паузе).
     if (this.updateFloatingTexts) this.updateFloatingTexts(dt);
+    // Сундуки с лутом должны анимироваться и вне состояния «playing» (меню, пауза, выбор добычи).
+    if (this.state !== "playing" && this.updateLootChests) this.updateLootChests(dt, true);
     // Покадровые бюджеты эффектов: сбрасываются раз в кадр до любых обновлений.
     this._frameParticleBudget = MAX_PARTICLES_PER_FRAME;
     this._frameTextBudget = MAX_TEXTS_PER_FRAME;
@@ -20,6 +22,8 @@ Object.assign(Game.prototype, {
         wdt = dt * 0.08;
       }
       this.updatePlayer(wdt);
+      // Механики из Go Next!: способность, бочки, лужи, смерчи, обелиски, таймеры.
+      if (this.updateMechanics) this.updateMechanics(wdt);
       this.updateSpawning(wdt);
       this.updateWeapons(wdt);
       if (this.state === "playing") this.updateProjectiles(wdt);
@@ -29,6 +33,7 @@ Object.assign(Game.prototype, {
         if (this.applyPlayerPhysics) this.applyPlayerPhysics(this.player, wdt);
       }
       if (this.state === "playing") this.updatePickups(wdt, false);
+      if (this.state === "playing" && this.updateLootChests) this.updateLootChests(wdt, false);
       this.updateParticles(wdt);
       this.updateEffects(wdt);
       this.updateCamera(dt);
@@ -37,13 +42,9 @@ Object.assign(Game.prototype, {
         this.hudTimer = 0;
         this.updateHUD();
       }
-      if (this.state === "playing") {
-        const levelVictory = !this.isEndless && this.player && this.player.level >= VICTORY_LEVEL;
-        if (levelVictory || (this.pendingVictory && this.pendingLevelUps === 0)) this.victory();
-      }
       return;
     }
-    if (this.state === "menu" || this.state === "forge") {
+    if (this.state === "menu" || this.state === "forge" || this.state === "achievements" || this.state === "choose") {
       this.updateMenuScene(dt);
       return;
     }
@@ -67,6 +68,7 @@ Object.assign(Game.prototype, {
     if (p.hurtFlash > 0) p.hurtFlash -= dt;
     if (p.magnetTime > 0) p.magnetTime -= dt;
     if (p.dashCd > 0) p.dashCd -= dt;
+    if (p.abilityCd > 0) p.abilityCd = Math.max(0, p.abilityCd - dt);
     if (p.attackAnim > 0) p.attackAnim -= dt;
     if (p.regen > 0) p.hp = Math.min(p.maxHp, p.hp + p.regen * dt);
 
@@ -88,6 +90,8 @@ Object.assign(Game.prototype, {
       mx = (nx - ny) * Math.SQRT1_2;
       mz = (-nx - ny) * Math.SQRT1_2;
     }
+    // Запоминаем направление ввода: его использует подкат (C) для выбора направления.
+    p.moveX = mx; p.moveZ = mz;
 
     /* --- Рывок --- */
     if (p.dashRequested) {
@@ -113,13 +117,39 @@ Object.assign(Game.prototype, {
 
     /* --- Движение --- */
     // Во время замаха и удара молотом герой упирается ногами и двигается медленнее.
-    const speed = p.moveSpeed * (p.swing ? 0.42 : 1);
-    if (p.dashTime > 0) {
+    // В прыжке герой чуть быстрее и сохраняет воздушный контроль.
+    const speed = p.moveSpeed * (p.swing ? 0.42 : 1) * ((p.yOff || 0) > 0.05 ? 1.06 : 1);
+    if (p.diving) {
+      // «Нырок»: герой камнем падает вперёд, сохраняя разгон.
+      const acc = 1 - Math.exp(-dt * 10);
+      p.vel.x = lerp(p.vel.x, (p.faceX || 0) * p.moveSpeed * 1.85, acc);
+      p.vel.z = lerp(p.vel.z, (p.faceZ ?? 1) * p.moveSpeed * 1.85, acc);
+      this.moveCircle(p.pos, p.vel.x * dt, p.vel.z * dt, p.radius || 0.62);
+    } else if (p.slideTime > 0) {
+      // Подкат: низкий быстрый рывок вперёд с пылью из-под ног.
+      p.slideTime -= dt;
+      const slideSpeed = p.moveSpeed * 2.45;
+      p.vel.x = p.slideDir.x * slideSpeed;
+      p.vel.z = p.slideDir.z * slideSpeed;
+      this.moveCircle(p.pos, p.vel.x * dt, p.vel.z * dt, p.radius || 0.62);
+      p.faceX = p.slideDir.x;
+      p.faceZ = p.slideDir.z;
+      p.slideTrail -= dt;
+      if (p.slideTrail <= 0) {
+        p.slideTrail = 0.035;
+        this.spawnParticle(
+          p.pos.x + rand(-0.3, 0.3), 0.15, p.pos.z + rand(-0.3, 0.3),
+          -p.slideDir.x * rand(0.5, 1.6), rand(0.4, 1.4), -p.slideDir.z * rand(0.5, 1.6),
+          0xcdbf9a, rand(0.16, 0.26), 0.34, 9
+        );
+      }
+      if (p.slideTime <= 0) p.slideTime = 0;
+    } else if (p.dashTime > 0) {
       p.dashTime -= dt;
       p.vel.x = p.dashDir.x * p.moveSpeed * 3.3;
       p.vel.z = p.dashDir.z * p.moveSpeed * 3.3;
-      p.pos.x += p.vel.x * dt;
-      p.pos.z += p.vel.z * dt;
+      // Рывок двигаем подшагами с коллизией против деревьев/камней и границы арены.
+      this.moveCircle(p.pos, p.vel.x * dt, p.vel.z * dt, p.radius || 0.62);
       p.faceX = p.dashDir.x;
       p.faceZ = p.dashDir.z;
       p.dashTrail -= dt;
@@ -134,13 +164,9 @@ Object.assign(Game.prototype, {
       const accel = 1 - Math.exp(-dt * 14);
       p.vel.x = lerp(p.vel.x, mx * speed, accel);
       p.vel.z = lerp(p.vel.z, mz * speed, accel);
-      p.pos.x += p.vel.x * dt;
-      p.pos.z += p.vel.z * dt;
+      this.moveCircle(p.pos, p.vel.x * dt, p.vel.z * dt, p.radius || 0.62);
       if (Math.hypot(mx, mz) > 0.1) { p.faceX = mx; p.faceZ = mz; }
     }
-    const rr = Math.hypot(p.pos.x, p.pos.z);
-    const maxR = ARENA_RADIUS - 0.8;
-    if (rr > maxR) { p.pos.x *= maxR / rr; p.pos.z *= maxR / rr; }
 
     const spdNow = Math.hypot(p.vel.x, p.vel.z);
     // Плавный поворот: во время удара — к цели, при движении — по вектору движения,

@@ -73,6 +73,29 @@ Object.assign(Game.prototype, {
       });
     }
 
+    // Эволюции оружия (как в Go Next!): появляются, когда оружие прокачано до максимума.
+    if (typeof EVOLUTIONS !== "undefined") {
+      for (const def of WEAPON_LIST) {
+        const w = p.weapons[def.id];
+        const evo = EVOLUTIONS[def.id];
+        if (!w || !evo || w.evolved || w.level < def.maxLvl) continue;
+        pool.push({
+          type: "evolution", id: def.id, rarity: "legendary", icon: evo.icon || def.icon,
+          title: evo.name, desc: `${evo.desc} <b>Урон ×${evo.dmg}</b>.`,
+          tag: "ЭВОЛЮЦИЯ ОРУЖИЯ", curLvl: 0, maxLvl: 0, isNew: false, weight: 34 * weaponBonus
+        });
+      }
+    }
+
+    // Тёмная сделка: добровольное проклятие ради урона (в духе алтарей из Go Next!).
+    if (source !== "chest") {
+      pool.push({
+        type: "curse", id: "dark_pact", rarity: "epic", icon: "curse", title: "Тёмная сделка",
+        desc: `Проклятие +1: враги крепче и злее, но твой урон растёт (<b>+12% за проклятие</b>). Сразу <b>+25% урона</b> и лечение на <b>25% HP</b>.`,
+        tag: "ПРОКЛЯТИЕ", curLvl: 0, maxLvl: 0, isNew: false, weight: 3.2
+      });
+    }
+
     for (const def of Object.values(PASSIVES)) {
       const cur = p.passives[def.id] || 0;
       if (cur >= def.max) continue;
@@ -111,29 +134,26 @@ Object.assign(Game.prototype, {
     return choices;
   },
 
-  /* Финальная победа по уровню: на 25-м уровне (если не выбран бесконечный режим)
-     сразу открываем окно победы, не показывая экран выбора улучшения. */
+  /* Победа по уровню отключена: забег теперь бесконечный по этапам (этап 1, 2, 3...). */
   checkLevelVictory() {
-    const p = this.player;
-    if (!p || this.isEndless || p.level < VICTORY_LEVEL) return false;
-    if (this.state !== "playing") return false;
-    this.pendingLevelUps = 0;
-    this.pendingVictory = true;
-    this.victory();
-    return true;
+    return false;
   },
 
   openUpgradeScreen(source) {
     const p = this.player;
     if (!p) return;
     this.upgradeSource = source;
-    this.upgradeChoices = this.rollUpgradeChoices(source);
+    if (source !== "equip") this.upgradeChoices = this.rollUpgradeChoices(source);
 
     const kicker = $("levelup-kicker"), title = $("levelup-title"), desc = $("levelup-desc"), foot = $("levelup-foot");
     if (source === "chest") {
       if (kicker) kicker.textContent = "СУНДУК ОТКРЫТ";
       if (title) title.innerHTML = "СОКРОВИЩА <em>!</em>";
       if (desc) desc.textContent = "В сундуке оказался редкий дар. Выбери один — он останется до конца забега.";
+    } else if (source === "equip") {
+      if (kicker) kicker.textContent = "СУНДУК С ТРОФЕЕМ";
+      if (title) title.innerHTML = "ВЫБОР <em>ЭКИПИРОВКИ</em>";
+      if (desc) desc.textContent = "Сравни найденное с текущей экипировкой и реши, что надеть.";
     } else {
       if (kicker) kicker.textContent = "ОПЫТ СОБРАН";
       if (title) title.innerHTML = `НОВЫЙ УРОВЕНЬ <em id="levelup-number">${p.level}</em>`;
@@ -176,7 +196,14 @@ Object.assign(Game.prototype, {
   applyUpgrade(choice) {
     const p = this.player;
     if (!p || !choice) return;
-    if (choice.type === "weapon") {
+    if (choice.type === "equip") {
+      const it = this.resolveEquipItem(choice.id, p.hero) || choice.item;
+      if (it) this.equipItem(it);
+    } else if (choice.type === "skip") {
+      this.runCoins += 25;
+      this.score += 100;
+      this.spawnFloatingText(p.pos.x, 3.6, p.pos.z, "+25 золота", "coin");
+    } else if (choice.type === "weapon") {
       const def = WEAPONS[choice.id];
       if (!p.weapons[choice.id]) {
         this.addWeapon(choice.id, 1);
@@ -185,6 +212,29 @@ Object.assign(Game.prototype, {
         this.addWeapon(choice.id, 1);
         this.spawnFloatingText(p.pos.x, 3.6, p.pos.z, def.short + " ур." + p.weapons[choice.id].level, "heal");
       }
+    } else if (choice.type === "evolution") {
+      // Эволюция оружия: оружие получает усиленные параметры (см. EVOLUTIONS и combat.js).
+      const w = p.weapons[choice.id];
+      const evo = typeof EVOLUTIONS !== "undefined" ? EVOLUTIONS[choice.id] : null;
+      if (w && evo) {
+        w.evolved = true;
+        w.timer = Math.min(w.timer || 0, 0.1);
+        if (choice.id === "orbit" && this.syncOrbit) this.syncOrbit();
+        this.spawnFloatingText(p.pos.x, 4.0, p.pos.z, evo.name + "!", "crit");
+        this.ringEffect(p.pos.x, p.pos.z, 0xffd166, 6.2, 0.6, { opacity: 0.95, from: 0.1 });
+        this.burst(p.pos.x, 1.5, p.pos.z, 0xffd166, 26, { speed: 9, up: 10, size: 0.22, life: 0.8 });
+        this.addShake(0.45);
+        this.sfx("level", 0.1);
+      }
+    } else if (choice.type === "curse") {
+      // Тёмная сделка: +1 проклятие, бонус к урону и здоровью.
+      this.curseLevel = (this.curseLevel || 0) + 1;
+      p.bonusDmgMult = (p.bonusDmgMult || 1) * 1.25;
+      if (this.recalcPlayerStats) this.recalcPlayerStats(p, true);
+      p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25);
+      this.spawnFloatingText(p.pos.x, 4.0, p.pos.z, "ПРОКЛЯТИЕ " + this.curseLevel, "hurt");
+      this.addShake(0.5);
+      this.sfx("boss", 0.1);
     } else if (choice.type === "passive") {
       const def = PASSIVES[choice.id];
       p.passives[choice.id] = (p.passives[choice.id] || 0) + 1;
@@ -199,7 +249,10 @@ Object.assign(Game.prototype, {
         this.runCoins += 15;
         this.score += 300;
       } else {
-        p.damageMult *= 1.1;
+        // Бонус «Жажда битвы» храним в bonusDmgMult, чтобы пересчёт статов при смене экипировки его не терял.
+        p.bonusDmgMult = (p.bonusDmgMult || 1) * 1.1;
+        if (this.recalcPlayerStats) this.recalcPlayerStats(p, true);
+        else p.damageMult *= 1.1;
         this.score += 400;
       }
     }
@@ -214,14 +267,17 @@ Object.assign(Game.prototype, {
     SFX.pickup();
     this.applyUpgrade(choice);
     this.updateHUD(true);
+    if (this.upgradeSource === "equip") {
+      this.pendingEquip = null;
+      this.upgradeSource = "level";
+      this.setState("playing");
+      this.clock.getDelta();
+      this.saveRunSnapshot();
+      return;
+    }
     if (this.upgradeSource === "level") this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
     if (this.pendingLevelUps > 0) {
       this.openUpgradeScreen("level");
-      return;
-    }
-    if (this.pendingVictory) {
-      this.setState("playing");
-      this.victory();
       return;
     }
     this.setState("playing");

@@ -8,6 +8,8 @@ const MODEL_ASSETS = {
   barbarian: "assets/kaykit/Barbarian.glb",
   rogue: "assets/kaykit/Rogue.glb",
   mage: "assets/kaykit/Mage.glb",
+  knight: "assets/kaykit/Knight.glb",
+  rogueHooded: "assets/kaykit/Rogue_Hooded.glb",
   skelMinion: "assets/kaykit/Skeleton_Minion.glb",
   skelWarrior: "assets/kaykit/Skeleton_Warrior.glb",
   skelRogue: "assets/kaykit/Skeleton_Rogue.glb",
@@ -243,66 +245,140 @@ Object.assign(Game.prototype, {
     // Горизонтальное затухание knockback/импульса вынесено в caller (у врагов уже есть knock)
   },
 
+  /* ------------------------------ Коллизии с миром ------------------------------ */
+
+  // Выталкивает круг (pos.x, pos.z) радиуса radius из деревьев/камней и возвращает в арену.
+  resolveWorldCollisions(pos, radius, maxR = null) {
+    const obs = this.obstacles;
+    if (obs && obs.length) {
+      for (let pass = 0; pass < 2; pass++) {
+        let hit = false;
+        for (let i = 0; i < obs.length; i++) {
+          const o = obs[i];
+          const dx = pos.x - o.x, dz = pos.z - o.z;
+          const minD = radius + o.r;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= minD * minD) continue;
+          hit = true;
+          const d = Math.sqrt(d2);
+          if (d < 1e-4) {
+            // Центры совпали — выталкиваем к центру арены (или в +X, если и там центр).
+            const c = Math.hypot(pos.x, pos.z);
+            const fx = c > 1e-4 ? -pos.x / c : 1, fz = c > 1e-4 ? -pos.z / c : 0;
+            pos.x = o.x + fx * minD; pos.z = o.z + fz * minD;
+          } else {
+            const k = minD / d;
+            pos.x = o.x + dx * k; pos.z = o.z + dz * k;
+          }
+        }
+        if (!hit) break;
+      }
+    }
+    const limit = maxR != null ? maxR : ARENA_RADIUS - Math.max(0.8, radius * 0.9);
+    const rr = Math.hypot(pos.x, pos.z);
+    if (rr > limit) { pos.x *= limit / rr; pos.z *= limit / rr; }
+  },
+
+  // Перемещение круга с подшагами: исключает «протыкание» препятствий на рывке и при высоком dt.
+  moveCircle(pos, dx, dz, radius, maxR = null) {
+    const r = radius || 0.5;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1e-7) { this.resolveWorldCollisions(pos, r, maxR); return; }
+    const steps = Math.max(1, Math.ceil(dist / Math.max(0.2, r * 0.55)));
+    const sx = dx / steps, sz = dz / steps;
+    for (let i = 0; i < steps; i++) {
+      pos.x += sx; pos.z += sz;
+      this.resolveWorldCollisions(pos, r, maxR);
+    }
+  },
+
   resolveEntitySeparations() {
-    // Раздвигаем врагов между собой и чуть отталкиваем от игрока, чтобы была «масса».
+    // Раздвигаем врагов по массам (крупные/боссы тяжёлые), затем выталкиваем из препятствий.
     const arr = this.enemies;
     const p = this.player;
-    for (let i = 0; i < arr.length; i++) {
-      const a = arr[i]; if (!a.alive) continue;
-      for (let j = i + 1; j < arr.length; j++) {
-        const b = arr[j]; if (!b.alive) continue;
-        const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-        const minD = (a.radius || 0.5) + (b.radius || 0.5) * 0.55;
-        const d2 = dx * dx + dz * dz;
-        // Сначала отсекаем несоприкасающиеся пары без sqrt.
-        if (d2 >= minD * minD) continue;
-        let d = Math.sqrt(d2);
-        if (d < 0.0001) d = 0.0001;
-        const push = (minD - d) * 0.35;
-        const nx = dx / d, nz = dz / d;
-        const am = a.isBoss ? 0.05 : 1;
-        const bm = b.isBoss ? 0.05 : 1;
-        a.pos.x -= nx * push * am; a.pos.z -= nz * push * am;
-        b.pos.x += nx * push * bm; b.pos.z += nz * push * bm;
+    if (arr) {
+      for (let i = 0; i < arr.length; i++) {
+        const a = arr[i]; if (!a.alive) continue;
+        const ra = a.radius || 0.5;
+        const ma = a.isBoss ? 14 : Math.max(0.4, (ra * ra) / 0.36);
+        const invA = 1 / ma;
+        for (let j = i + 1; j < arr.length; j++) {
+          const b = arr[j]; if (!b.alive) continue;
+          const rb = b.radius || 0.5;
+          const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+          const minD = ra + rb;
+          const d2 = dx * dx + dz * dz;
+          // Сначала отсекаем несоприкасающиеся пары без sqrt.
+          if (d2 >= minD * minD) continue;
+          const mb = b.isBoss ? 14 : Math.max(0.4, (rb * rb) / 0.36);
+          const invB = 1 / mb, sum = invA + invB;
+          let d = Math.sqrt(d2), nx, nz;
+          if (d < 1e-4) {
+            const ang = (i * 2.399 + j * 4.917 + (this.time || 0)) % TAU;
+            nx = Math.cos(ang); nz = Math.sin(ang);
+          } else { nx = dx / d; nz = dz / d; }
+          const push = (minD - d) * 0.62;
+          const pa = push * (invA / sum), pb = push * (invB / sum);
+          a.pos.x -= nx * pa; a.pos.z -= nz * pa;
+          b.pos.x += nx * pb; b.pos.z += nz * pb;
+        }
+        if (p && p.alive) {
+          const pr = p.radius || 0.62;
+          const dx = a.pos.x - p.pos.x, dz = a.pos.z - p.pos.z;
+          const minD = ra + pr;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minD * minD) {
+            const mp = Math.max(0.4, (pr * pr) / 0.36);
+            const invP = 1 / mp, sum = invP + invA;
+            let d = Math.sqrt(d2), nx, nz;
+            if (d < 1e-4) {
+              const ang = i * 1.87 + 0.6;
+              nx = Math.cos(ang); nz = Math.sin(ang);
+            } else { nx = dx / d; nz = dz / d; }
+            const push = (minD - d) * 0.72;
+            const pp = push * (invP / sum), pe = push * (invA / sum);
+            p.pos.x -= nx * pp; p.pos.z -= nz * pp;
+            a.pos.x += nx * pe; a.pos.z += nz * pe;
+          }
+        }
       }
-      if (p && p.alive) {
-        const dx = a.pos.x - p.pos.x, dz = a.pos.z - p.pos.z;
-        const minD = (a.radius || 0.5) + (p.radius || 0.6);
-        const d2 = dx * dx + dz * dz;
-        if (d2 <= 1e-8 || d2 >= minD * minD) continue;
-        const d = Math.sqrt(d2);
-        const push = (minD - d);
-        const nx = dx / d, nz = dz / d;
-        if (!a.isBoss) { a.pos.x += nx * push * 0.65; a.pos.z += nz * push * 0.65; }
-        // героя слегка толкаем тоже (ощущение массы)
-        p.pos.x -= nx * push * 0.12; p.pos.z -= nz * push * 0.12;
+    }
+    // Финальная проверка мира: никто не остаётся внутри камня/дерева или за кольцом.
+    if (p && p.alive) this.resolveWorldCollisions(p.pos, p.radius || 0.62);
+    if (arr) {
+      for (let i = 0; i < arr.length; i++) {
+        const e = arr[i];
+        if (e && e.alive) this.resolveWorldCollisions(e.pos, e.radius || 0.5);
       }
     }
   },
 
   applyPlayerPhysics(p, dt) {
     if (!p) return;
-    // вертикальная физика героя (на случай подбрасывания/приземления)
+    // вертикальная физика героя: прыжки, двойной прыжок и «нырок» с ударной волной.
+    const wasAir = (p.yOff || 0) > 0.001;
     p.vy = (p.vy || 0) - 36 * dt;
     p.yOff = (p.yOff || 0) + p.vy * dt;
     if (p.yOff < 0) {
-      if ((p.vy || 0) < -4) { this.addShake(0.05); this.burst(p.pos.x, 0.2, p.pos.z, 0xcdbf9a, 4, { speed: 1.8, up: 1.8, size: 0.1, life: 0.28, gravity: 18 }); }
+      const impact = -(p.vy || 0);
+      if (impact > 4) { this.addShake(0.05); this.burst(p.pos.x, 0.2, p.pos.z, 0xcdbf9a, 4, { speed: 1.8, up: 1.8, size: 0.1, life: 0.28, gravity: 18 }); }
       p.yOff = 0; p.vy = 0;
+      // Приземление: сброс прыжков и «нырок» с ударной волной (механика из Go Next!).
+      if (wasAir && this.onPlayerLand) this.onPlayerLand(p, impact);
+    } else if (p.yOff > 0.001) {
+      p.airTime = (p.airTime || 0) + dt;
     }
-    // инерция после удара/толчка
+    // инерция после удара/толчка — с учётом препятствий и подшагов
     if (p.pushVX || p.pushVZ) {
-      p.pos.x += (p.pushVX || 0) * dt;
-      p.pos.z += (p.pushVZ || 0) * dt;
+      const pr = p.radius || 0.62;
+      this.moveCircle(p.pos, (p.pushVX || 0) * dt, (p.pushVZ || 0) * dt, pr);
       const damp = Math.exp(-dt * 10);
       p.pushVX *= damp; p.pushVZ *= damp;
       if (Math.abs(p.pushVX) < 0.01) p.pushVX = 0;
       if (Math.abs(p.pushVZ) < 0.01) p.pushVZ = 0;
-      const rr = Math.hypot(p.pos.x, p.pos.z);
-      const maxR = ARENA_RADIUS - 0.8;
-      if (rr > maxR) { p.pos.x *= maxR / rr; p.pos.z *= maxR / rr; }
     }
   }
 });
 
-const HERO_MODEL_KEY = { bjorn: "barbarian", skyla: "rogue", edda: "mage" };
+const HERO_MODEL_KEY = { bjorn: "barbarian", skyla: "rogue", edda: "mage", don: "knight", zeus: "knight", mor: "rogueHooded" };
 const ENEMY_MODEL_KEY = { slime: "skelMinion", skeleton: "skelWarrior", bat: "skelRogue", golem: "skelMage" };

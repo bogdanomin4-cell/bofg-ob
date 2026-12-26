@@ -191,10 +191,13 @@ Object.assign(Game.prototype, {
       x = sx; z = sz;
     }
     const w = opts.wave ?? this.wave;
-    const hpMul = 1 + 0.15 * (w - 1) + 0.016 * (w - 1) * (w - 1);
-    const dmgMul = 1 + 0.07 * (w - 1);
-    const spdMul = Math.min(1.35, 1 + 0.025 * (w - 1));
-    const eliteChance = opts.eliteChance ?? (w >= 4 ? Math.min(0.16, 0.03 + (w - 3) * 0.02) : 0);
+    const st = Math.max(0, Math.floor(this.stage || 1) - 1);
+    // Проклятые обелиски (механика из mechanics.js): враги злее, но герой получает +12% урона за каждое проклятие.
+    const curse = Math.max(0, this.curseLevel || 0);
+    const hpMul = (1 + 0.15 * (w - 1) + 0.016 * (w - 1) * (w - 1)) * (1 + 0.55 * st) * (1 + 0.28 * curse);
+    const dmgMul = (1 + 0.07 * (w - 1)) * (1 + 0.28 * st) * (1 + 0.12 * curse);
+    const spdMul = Math.min(1.35, 1 + 0.025 * (w - 1)) * Math.min(1.25, 1 + 0.03 * st);
+    const eliteChance = opts.eliteChance ?? ((w >= 4 ? Math.min(0.16, 0.03 + (w - 3) * 0.02) : 0) + Math.min(0.1, 0.015 * st) + Math.min(0.18, 0.05 * curse));
     const elite = !opts.noElite && Math.random() < eliteChance;
 
     // Пытаемся использовать KayKit-модель, иначе — процедурный меш.
@@ -295,14 +298,15 @@ Object.assign(Game.prototype, {
     const def = BOSSES[index % BOSSES.length];
     const p = this.player;
     const cycle = Math.floor(this.bossCount / BOSSES.length);
-    const isFinal = !this.isEndless && !!def.final && index === BOSSES.length - 1;
+    const st = Math.max(0, Math.floor(this.stage || 1) - 1);
+    const isFinal = false;
     const baseAng = Math.atan2(p.pos.z, p.pos.x);
     const ang = baseAng + Math.PI + rand(-0.45, 0.45);
     const r = ARENA_RADIUS - 5.5;
     const x = Math.cos(ang) * r, z = Math.sin(ang) * r;
 
     const { group, parts } = this.buildBossMesh(def);
-    const scale = def.scale * (1 + 0.12 * cycle);
+    const scale = def.scale * (1 + 0.12 * cycle) * (1 + 0.045 * st);
     group.scale.setScalar(scale * 0.4);
     group.position.set(x, 0, z);
     // Простая круглая тень под боссом.
@@ -313,13 +317,14 @@ Object.assign(Game.prototype, {
     this.scene.add(group);
 
     // Фиксируем maxHp один раз в момент спавна босса.
-    const maxHp = Math.round(def.hp * (1 + 0.045 * (p.level - 1) + 0.5 * cycle));
+    const maxHp = Math.round(def.hp * (1 + 0.045 * (p.level - 1) + 0.5 * cycle) * (1 + 0.45 * st));
     const e = {
       id: this.enemySeq++, type: def.kind, def: ENEMY_DEFS[def.kind], name: def.name, title: def.title, group, parts, shadow,
-      alive: true, elite: false, isBoss: true, final: isFinal, isFinalBoss: isFinal, bossIndex: index, color: def.color,
-      pos: new THREE.Vector3(x, 0, z), baseY: 0, scale, radius: def.radius * (1 + 0.1 * cycle),
-      hp: maxHp, maxHp, speed: def.speed * (1 + 0.05 * cycle), dmg: def.dmg * (1 + 0.03 * (p.level - 1) + 0.25 * cycle),
-      xp: def.xp, score: Math.round(def.score * (1 + 0.5 * cycle)), knock: new THREE.Vector3(), hitFlash: 0, _flashOn: false, spawnT: 0,
+      alive: true, elite: false, isBoss: true, final: false, isFinalBoss: false, bossIndex: index, color: def.color,
+      pos: new THREE.Vector3(x, 0, z), baseY: 0, scale, radius: def.radius * (1 + 0.1 * cycle) * (1 + 0.045 * st),
+      hp: maxHp, maxHp, speed: def.speed * (1 + 0.05 * cycle) * Math.min(1.25, 1 + 0.03 * st),
+      dmg: def.dmg * (1 + 0.03 * (p.level - 1) + 0.25 * cycle) * (1 + 0.22 * st),
+      xp: def.xp, score: Math.round(def.score * (1 + 0.5 * cycle) * (1 + 0.35 * st)), knock: new THREE.Vector3(), hitFlash: 0, _flashOn: false, spawnT: 0,
       attackCd: 1, orbitCd: 0, slowT: 0, walk: 0, phase: rand(0, TAU), hover: 0, moveAmt: 1, menu: null,
       pop: 0, popV: 0, squash: 0, yOff: 0, vy: 0,
       slamCd: 2.4, slamWindup: 0, slamRadius: def.slamRadius, summonCd: 6.5, summonKind: def.summonKind, summonCount: def.summonCount
@@ -332,7 +337,7 @@ Object.assign(Game.prototype, {
       this.nextBossIndex = index + 1;
       this.bossTimer = index + 1 < BOSS_TIMES.length ? BOSS_TIMES[index + 1] - BOSS_TIMES[index] : -1;
     }
-    this.showBanner(isFinal ? "ФИНАЛЬНЫЙ БОСС" : "БОСС", def.name, def.title, true);
+    this.showBanner(isFinal ? "ФИНАЛЬНЫЙ БОСС" : (this.stage > 1 ? "БОСС ЭТАПА" : "БОСС"), def.name, def.title, true);
     SFX.boss();
     this.addShake(0.9);
     this.ringEffect(x, z, def.color, 7.5, 0.7, { opacity: 0.85, from: 0.1 });
@@ -414,6 +419,7 @@ Object.assign(Game.prototype, {
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.orbitCd > 0) e.orbitCd -= dt;
       if (e.slowT > 0) e.slowT -= dt;
+      if (e.stunT > 0) e.stunT -= dt;
       if (e.squash > 0) e.squash = Math.max(0, e.squash - dt);
       if (e.spawnT < 1) e.spawnT = Math.min(1, e.spawnT + dt * 3.2);
 
@@ -486,18 +492,15 @@ Object.assign(Game.prototype, {
       }
 
       /* --- Движение --- */
-      const windup = e.isBoss && e.slamWindup > 0;
+      const windup = (e.isBoss && e.slamWindup > 0) || (e.stunT > 0);
       const speed = windup ? 0 : e.speed * (e.slowT > 0 ? 0.62 : 1);
       const dirX = dx / dist, dirZ = dz / dist;
       let vx = dirX * speed + e.knock.x;
       let vz = dirZ * speed + e.knock.z;
       const kd = Math.exp(-dt * 7);
       e.knock.x *= kd; e.knock.z *= kd;
-      e.pos.x += vx * dt;
-      e.pos.z += vz * dt;
-      const pr = Math.hypot(e.pos.x, e.pos.z);
-      const maxR = ARENA_RADIUS - e.radius * 0.6;
-      if (pr > maxR) { e.pos.x *= maxR / pr; e.pos.z *= maxR / pr; }
+      // Движение с подшагами и коллизией против деревьев/камней и кольца арены.
+      this.moveCircle(e.pos, vx * dt, vz * dt, e.radius || 0.5);
 
       e.group.rotation.y = lerpAngle(e.group.rotation.y, Math.atan2(dx, dz), 1 - Math.exp(-dt * 8));
       e.moveAmt = windup ? 0 : 1;
@@ -506,7 +509,8 @@ Object.assign(Game.prototype, {
       /* --- Урон при касании --- */
       if (e.attackCd > 0) e.attackCd -= dt;
       const touch = e.radius + p.radius + 0.05;
-      if (dist < touch && e.attackCd <= 0 && !windup) {
+      // В прыжке/полёте герой выше врагов и не получает урон от касания.
+      if (dist < touch && e.attackCd <= 0 && !windup && (p.yOff || 0) < 1.05) {
         if (p.invuln <= 0 && p.dashTime <= 0) {
           this.damagePlayer(e.dmg, e);
           e.attackCd = e.isBoss ? 0.9 : 0.85 + rand(0, 0.25);
@@ -571,28 +575,7 @@ Object.assign(Game.prototype, {
       }
     }
 
-    /* --- Расталкивание врагов --- */
-    if (!menuMode) {
-      for (let i = 0; i < arr.length; i++) {
-        const a = arr[i];
-        if (!a.alive || a.isBoss) continue;
-        for (let j = i + 1; j < arr.length; j++) {
-          const b = arr[j];
-          if (!b.alive) continue;
-          const ddx = b.pos.x - a.pos.x, ddz = b.pos.z - a.pos.z;
-          const min = a.radius + b.radius;
-          const d2 = ddx * ddx + ddz * ddz;
-          if (d2 >= min * min || d2 < 0.0001) continue;
-          const d = Math.sqrt(d2);
-          const push = (min - d) / d;
-          if (b.isBoss) { a.pos.x -= ddx * push; a.pos.z -= ddz * push; }
-          else {
-            a.pos.x -= ddx * push * 0.5; a.pos.z -= ddz * push * 0.5;
-            b.pos.x += ddx * push * 0.5; b.pos.z += ddz * push * 0.5;
-          }
-        }
-      }
-    }
+    /* --- Расталкивание врагов выполняет resolveEntitySeparations() после общего шага движения --- */
 
     // Чистим мёртвых на месте: без arr.some/filter и нового массива каждый кадр.
     let hasDead = false;

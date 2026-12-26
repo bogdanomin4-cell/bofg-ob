@@ -54,11 +54,11 @@
         <section class="hud-center" aria-label="Волна и время">
           <div class="wave-chip" id="wave-chip">
             <span class="wave-diamond" aria-hidden="true"></span>
-            <span id="wave-label">ВОЛНА 1 / 9</span>
+            <span id="wave-label">ЭТАП 1 • ВОЛНА 1 / 9</span>
             <span class="wave-diamond" aria-hidden="true"></span>
           </div>
           <div class="timer" id="hud-timer">00:00</div>
-          <div class="timer-goal" id="hud-goal">ФИНАЛЬНЫЙ БОСС В 03:00</div>
+          <div class="timer-goal" id="hud-goal">ДО КОНЦА ЭТАПА 03:00</div>
           <div class="boss-bar" id="boss-bar" aria-hidden="true">
             <div class="boss-head">
               <span class="boss-tag">БОСС</span>
@@ -87,7 +87,7 @@
             </div>
           </div>
           <div class="hud-buttons">
-            <button class="icon-btn" id="btn-sound" type="button" aria-label="Выключить звук" title="Звук (M)">
+            <button class="icon-btn" id="btn-sound" type="button" aria-label="Звук" aria-pressed="false" title="Звук: вкл (M)">
               <svg class="ico-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-8v2.1a6.5 6.5 0 0 1 0 11.8V20a8.5 8.5 0 0 0 0-16z"/></svg>
               <svg class="ico-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4zm16.5 3l-2.1-2.1-1.4 1.4 2.1 2.1-2.1 2.1 1.4 1.4 2.1-2.1 2.1 2.1 1.4-1.4-2.1-2.1 2.1-2.1-1.4-1.4-2.1 2.1z"/></svg>
             </button>
@@ -99,10 +99,31 @@
         </section>
       </div>
 
+      <aside class="minimap-panel" id="minimap-panel" aria-label="Мини-карта арены">
+        <div class="minimap-head">
+          <span class="minimap-title">КАРТА ГОРОДА</span>
+          <span class="minimap-wave" id="minimap-wave">ЭТАП 1 • 1/9</span>
+        </div>
+        <div class="minimap-canvas-wrap">
+          <canvas id="minimap-canvas" width="176" height="176" aria-label="Мини-карта города: герой, враги, дома, стены и предметы"></canvas>
+        </div>
+        <div class="minimap-legend" aria-hidden="true">
+          <span><i class="mm-dot mm-player"></i>Ты</span>
+          <span><i class="mm-dot mm-enemy"></i>Враги</span>
+          <span><i class="mm-dot mm-house"></i>Дома</span>
+          <span><i class="mm-dot mm-wall"></i>Стены</span>
+          <span><i class="mm-dot mm-chest"></i>Сундуки</span>
+        </div>
+      </aside>
+
       <div id="wave-banner" class="wave-banner" aria-live="polite">
         <span class="banner-kicker" id="banner-kicker">ВОЛНА</span>
         <strong class="banner-title" id="banner-title">2</strong>
         <span class="banner-sub" id="banner-sub">Твари почуяли запах героя</span>
+      </div>
+
+      <div id="interact-hint" class="interact-hint" aria-hidden="true">
+        <kbd>E</kbd><span>открыть сундук</span>
       </div>
 
       <div class="hud-bottom">
@@ -110,97 +131,86 @@
           <span class="build-label">СБОРКА</span>
           <div class="build-list" id="build-list"></div>
         </div>
-        <div class="dash-box" id="dash-box" title="Рывок (Пробел / Shift)">
-          <span class="dash-label">РЫВОК</span>
-          <div class="dash-track"><div class="dash-fill" id="dash-fill"></div></div>
-          <span class="dash-key" id="dash-text">ПРОБЕЛ</span>
+        <div class="hud-abilities">
+          <div class="dash-box" id="dash-box" title="Рывок (Shift)">
+            <span class="dash-label">РЫВОК</span>
+            <div class="dash-track"><div class="dash-fill" id="dash-fill"></div></div>
+            <span class="dash-key" id="dash-text">SHIFT</span>
+          </div>
+          <div class="ability-box" id="ability-box" title="Активная способность героя (Q / ПКМ)">
+            <span class="ability-ico" id="ability-ico"></span>
+            <div class="ability-info">
+              <span class="ability-name" id="ability-name">СПОСОБНОСТЬ</span>
+              <div class="dash-track ability-track"><div class="dash-fill ability-fill" id="ability-fill"></div></div>
+            </div>
+            <span class="ability-key" id="ability-text">Q</span>
+          </div>
         </div>
         <div class="controls-hint">
-          <span><kbd>WASD</kbd> / <kbd>стрелки</kbd> — бег</span>
+          <span><kbd>WASD</kbd> — бег</span>
           <span class="hint-dot">•</span>
-          <span><kbd>ПРОБЕЛ</kbd> — рывок</span>
+          <span><kbd>ПРОБЕЛ</kbd> — прыжок</span>
           <span class="hint-dot">•</span>
-          <span>Атака — сама</span>
+          <span><kbd>SHIFT</kbd> — рывок</span>
           <span class="hint-dot">•</span>
-          <span><kbd>P</kbd> — пауза</span>
+          <span><kbd>C</kbd> — подкат</span>
+          <span class="hint-dot">•</span>
+          <span><kbd>F</kbd> — нырок</span>
+          <span class="hint-dot">•</span>
+          <span><kbd>Q</kbd> — способность</span>
         </div>
       </div>
 
       <div class="touch-controls" id="touch-controls" aria-hidden="true">
         <div class="touch-stick" id="touch-stick"><div class="touch-knob" id="touch-knob"></div></div>
-        <button class="touch-dash" id="touch-dash" type="button">РЫВОК</button>
+        <div class="touch-actions">
+          <div class="touch-small">
+            <button class="touch-btn touch-jump" id="touch-jump" type="button">ПРЫЖОК</button>
+            <button class="touch-btn touch-ability" id="touch-ability" type="button">СПОСОБ.</button>
+          </div>
+          <button class="touch-dash" id="touch-dash" type="button">РЫВОК</button>
+        </div>
       </div>
     </div>
 
     <!-- ======================= MAIN MENU ======================= -->
-    <section id="screen-menu" class="screen menu-screen is-active" aria-labelledby="game-logo">
-      <div class="menu-shade" aria-hidden="true"></div>
-      <div class="menu-content">
-        <div class="eyebrow"><span class="eyebrow-mark">◆</span> 3D ACTION-ROGUELIKE <span class="eyebrow-mark">◆</span></div>
-        <h1 class="logo" id="game-logo" aria-label="BONKFELL">
-          <span class="logo-bonk">BONK</span><span class="logo-fell">FELL</span>
-          <svg class="logo-spark" viewBox="0 0 80 80" aria-hidden="true">
-            <path d="M40 2l8 25 25 8-25 8-8 25-8-25-25-8 25-8z" fill="#fff3c4"/>
-            <path d="M40 19l4.5 13.5L58 37l-13.5 4.5L40 55l-4.5-13.5L22 37l13.5-4.5z" fill="#ff7a45"/>
-          </svg>
-        </h1>
-        <p class="logo-sub">ГРОМОБОЙ ПОСЛЕДНЕГО МИРА</p>
-        <p class="menu-lead">Выбери героя, собери безумную сборку и переживи три минуты ада. Оружие бьёт само — тебе остаётся бегать, уворачиваться и вовремя жать рывок.</p>
+    <section id="screen-menu" class="screen menu-screen is-active" aria-label="Главное меню BONKFELL">
+      <div class="menu-stage">
+        <div id="menu-fx" class="menu-fx" aria-hidden="true">
+          <span class="menu-glow mg-portal"></span>
+          <span class="menu-glow mg-logo"></span>
+          <span class="menu-sweep"></span>
+        </div>
+        <button class="menu-hotspot hs-new" id="btn-play" type="button" aria-label="Новый забег (F1)" title="Новый забег (F1)"></button>
+        <button class="menu-hotspot hs-continue" id="btn-menu-continue" type="button" aria-label="Продолжить (F2)" title="Продолжить (F2)"></button>
+        <button class="menu-hotspot hs-endless" id="btn-endless" type="button" aria-label="Бесконечный режим (F3)" title="Бесконечный режим (F3)"></button>
+        <button class="menu-hotspot hs-achievements" id="btn-achievements" type="button" aria-label="Достижения (F4)" title="Достижения (F4)"></button>
+        <button class="menu-hotspot hs-settings" id="btn-settings" type="button" aria-label="Настройки (F5)" title="Настройки (F5)"></button>
+        <button class="menu-hotspot hs-exit" id="btn-exit" type="button" aria-label="Выход (Esc)" title="Выход (Esc)"></button>
+      </div>
+      <div id="menu-toast" class="menu-toast" role="status" aria-live="polite"></div>
+    </section>
 
-        <div class="hero-picks" id="hero-picks" role="group" aria-label="Выбор героя"></div>
-
-        <div class="menu-actions">
-          <button class="btn btn-primary btn-hero" id="btn-play" type="button">
+    <!-- ======================= HERO SELECT ======================= -->
+    <section id="screen-choose" class="screen overlay-screen choose-screen" aria-labelledby="choose-title" aria-hidden="true">
+      <div class="choose-box">
+        <header class="choose-head">
+          <span class="kicker">НОВЫЙ ЗАБЕГ</span>
+          <h2 id="choose-title">ВЫБЕРИ ГЕРОЯ</h2>
+          <p>У каждого героя свой характер и оружие. Выбор сохранится до следующего забега.</p>
+        </header>
+        <div class="hero-picks choose-picks" id="hero-picks" role="group" aria-label="Выбор героя"></div>
+        <p class="choose-hint"><kbd>1</kbd>–<kbd>6</kbd> — выбрать героя • <kbd>Enter</kbd> — в бой • <kbd>Esc</kbd> — назад</p>
+        <footer class="choose-foot">
+          <button class="btn btn-ghost" id="btn-choose-back" type="button">НАЗАД</button>
+          <button class="btn btn-primary btn-hero" id="btn-choose-start" type="button">
             <span class="btn-shine" aria-hidden="true"></span>
             <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
             <span>В БОЙ</span>
             <span class="btn-key">ENTER</span>
           </button>
-          <button class="btn btn-ghost btn-forge" id="btn-forge" type="button" title="Кузница — вечные улучшения">
-            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h12l4 4v3H4z"/><path d="M9 14h4l2 7h-5z" opacity=".75"/></svg>
-            <span>КУЗНИЦА</span>
-            <span class="forge-badge" id="menu-coins">0</span>
-          </button>
-          <button class="btn btn-ghost btn-settings" id="btn-settings" type="button" title="Настройки игры">
-            <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.8 7.8 0 0 0 .1-1 7.8 7.8 0 0 0-.1-1l2.1-1.6a.5.5 0 0 0 .1-.7l-2-3.4a.5.5 0 0 0-.6-.2l-2.5 1a7.6 7.6 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4l-.4 2.6a7.6 7.6 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.4a.5.5 0 0 0 .1.7L4.6 11a7.8 7.8 0 0 0-.1 1 7.8 7.8 0 0 0 .1 1l-2.1 1.6a.5.5 0 0 0-.1.7l2 3.4c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.6c.1.2.3.4.5.4h4c.3 0 .5-.2.5-.4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.4a.5.5 0 0 0-.1-.7L19.4 13zm-7.4 2.4A3.4 3.4 0 1 1 15.4 12 3.4 3.4 0 0 1 12 15.4z"/></svg>
-            <span>НАСТРОЙКИ</span>
-          </button>
-          <div class="menu-record" id="menu-record">
-            <span class="record-label">ЛУЧШИЙ ЗАБЕГ</span>
-            <span class="record-value" id="menu-record-value">Пока пусто — самое время начать</span>
-          </div>
-        </div>
-
-        <div class="howto-grid">
-          <div class="howto-card">
-            <span class="howto-ico" aria-hidden="true">
-              <svg viewBox="0 0 32 32"><path d="M5 11h15l6 5-6 5H5z" fill="#ffc857"/><path d="M5 13h7v6H5z" fill="#fff0c4"/><path d="M14 21h5l3 8h-6z" fill="#c77b43"/></svg>
-            </span>
-            <div><strong>БЕГ И РЫВОК</strong><span><kbd>WASD</kbd> или <kbd>стрелки</kbd>, рывок — <kbd>Пробел</kbd></span></div>
-          </div>
-          <div class="howto-card">
-            <span class="howto-ico" aria-hidden="true">
-              <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#6ff0ff" stroke-width="3" stroke-dasharray="5 4"/><path d="M16 8l2.4 5.6L24 16l-5.6 2.4L16 24l-2.4-5.6L8 16l5.6-2.4z" fill="#6ff0ff"/></svg>
-            </span>
-            <div><strong>АВТО-БОНК</strong><span>Оружие атакует само — собирай кристаллы и прокачивайся</span></div>
-          </div>
-          <div class="howto-card">
-            <span class="howto-ico" aria-hidden="true">
-              <svg viewBox="0 0 32 32"><path d="M5 13h22v12H5z" fill="#c98a4a"/><path d="M5 13l3-6h16l3 6z" fill="#ffc857"/><path d="M14 15h4v5h-4z" fill="#fff3c4"/><path d="M5 17h22" stroke="#7a4a25" stroke-width="2"/></svg>
-            </span>
-            <div><strong>СУНДУКИ И БОССЫ</strong><span>Открывай сундуки, побеждай боссов и выживи до 03:00</span></div>
-          </div>
-        </div>
+        </footer>
       </div>
-      <footer class="menu-footer">
-        <span>BONKFELL <span class="foot-dot">v2.1</span></span>
-        <span class="foot-sep">/</span>
-        <span>Выживи. Прокачайся. Бонкни.</span>
-        <span class="foot-sep">/</span>
-        <span><kbd>M</kbd> звук</span>
-        <span class="foot-sep">/</span>
-        <span><kbd>P</kbd> пауза</span>
-      </footer>
     </section>
 
     <!-- ======================= LEVEL UP / CHEST ======================= -->
@@ -371,6 +381,31 @@
       </div>
     </section>
 
+    <!-- ======================= ACHIEVEMENTS ======================= -->
+    <section id="screen-achievements" class="screen overlay-screen achievements-screen" aria-labelledby="achievements-title" aria-hidden="true">
+      <div class="achievements-box">
+        <header class="achievements-head">
+          <div>
+            <span class="kicker">ДОСТИЖЕНИЯ</span>
+            <h2 id="achievements-title">ЛЕГЕНДЫ АРЕНЫ</h2>
+            <p>Твои подвиги в BONKFELL. Вечные улучшения покупаются в кузнице за золото из забегов.</p>
+          </div>
+          <div class="achievements-score">
+            <span class="record-label">ОТКРЫТО</span>
+            <strong id="achievements-count">0 / 6</strong>
+          </div>
+        </header>
+        <div class="achievements-list" id="achievements-list"></div>
+        <footer class="achievements-foot">
+          <span>Прогресс сохраняется автоматически</span>
+          <div class="achievements-actions">
+            <button class="btn btn-ghost btn-sm" id="btn-ach-forge" type="button">КУЗНИЦА</button>
+            <button class="btn btn-primary" id="btn-ach-close" type="button">НАЗАД</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+
     <!-- ======================= LOADING ======================= -->
     <div id="loading" class="loading-screen">
       <div class="loading-hammer" aria-hidden="true">
@@ -403,6 +438,7 @@
   <script src="./data.js"></script>
   <script src="./music.js"></script>
   <script src="./game.js"></script>
+  <script src="./world.js"></script>
   <script src="./models.js"></script>
   <script src="./fx.js"></script>
   <script src="./enemies.js"></script>
@@ -410,6 +446,7 @@
   <script src="./loop.js"></script>
   <script src="./combat.js"></script>
   <script src="./hero.js"></script>
+  <script src="./mechanics.js"></script>
   <script src="./upgrades.js"></script>
 </body>
 </html>

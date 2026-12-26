@@ -14,10 +14,11 @@ const fmtTime = (t) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-const ARENA_RADIUS = 34;
+const ARENA_RADIUS = 67.5;
 const RUN_DURATION = 180;
 const WAVE_TIME = 20;
 const MAX_WAVES = 9;
+const STAGE_DURATION = RUN_DURATION;
 const VICTORY_LEVEL = 25;
 const BOSS_TIMES = [55, 115, 175];
 const ENDLESS_BOSS_INTERVAL = 75;
@@ -41,32 +42,83 @@ const ICONS = {
   plus: '<path d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z" fill="currentColor"/>',
   coin: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 6.5v11M9 9.2h4.6a1.9 1.9 0 0 1 0 3.8H10.4a1.9 1.9 0 0 0 0 3.8H15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   chest: '<path d="M3.5 10.5h17V20h-17z" fill="currentColor"/><path d="M3.5 10.5 6 5h12l2.5 5.5z" fill="currentColor" opacity=".75"/><path d="M10.2 12.5h3.6v4.2h-3.6z" fill="#fff" opacity=".55"/>',
-  fist: '<path d="M6 11V8a2 2 0 0 1 4 0v2-4a2 2 0 0 1 4 0v4-3a2 2 0 0 1 4 0v3-1a2 2 0 0 1 4 0v5c0 4-3 7-7 7h-1c-3 0-5-1.5-7-4l-2-3a2 2 0 0 1 3-2z" fill="currentColor" transform="translate(-1.5 0) scale(.92)"/>'
+  fist: '<path d="M6 11V8a2 2 0 0 1 4 0v2-4a2 2 0 0 1 4 0v4-3a2 2 0 0 1 4 0v3-1a2 2 0 0 1 4 0v5c0 4-3 7-7 7h-1c-3 0-5-1.5-7-4l-2-3a2 2 0 0 1 3-2z" fill="currentColor" transform="translate(-1.5 0) scale(.92)"/>',
+  // Новые иконки: оружие и способности героев из Go Next!
+  cointoss: '<circle cx="12" cy="12" r="7.4" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 7.6v8.8M9.5 10.3h3.9a1.7 1.7 0 0 1 0 3.4h-2.8a1.7 1.7 0 0 0 0 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M2.4 7.2 5 5M2 16.8 4.6 19M21.6 7.2 19 5M22 16.8 19.4 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>',
+  flask: '<path d="M9 2.5h6v2h-1v3.1l4.6 8.7A2.6 2.6 0 0 1 16.3 20H7.7a2.6 2.6 0 0 1-2.3-3.7L10 7.6V4.5H9z" fill="currentColor"/><path d="M8.1 14.4h7.8l1.8 3.2a1.2 1.2 0 0 1-1 1.9H7.4a1.2 1.2 0 0 1-1-1.9z" fill="#0b1122" opacity=".45"/><circle cx="10.8" cy="16.8" r="1" fill="#fff" opacity=".7"/><circle cx="13.7" cy="15.6" r=".7" fill="#fff" opacity=".6"/>',
+  spear: '<path d="M12 1.4 15.8 8l-2.8 1.4v8.2l5.4 2.6v1.8L12 20.2 5.6 22v-1.8L11 17.6V9.4L8.2 8z" fill="currentColor"/><path d="M12 4.4v14.8" stroke="#fff" stroke-width="1.1" opacity=".35"/>',
+  poison: '<path d="M12 2.2c3.2 4.1 6.6 7.2 6.6 11.6A6.6 6.6 0 0 1 12 20.4a6.6 6.6 0 0 1-6.6-6.6C5.4 9.4 8.8 6.3 12 2.2z" fill="currentColor"/><circle cx="9.8" cy="13" r="1.5" fill="#0b1122" opacity=".6"/><circle cx="14.2" cy="13" r="1.5" fill="#0b1122" opacity=".6"/><path d="M10 16.6h4l-.6 1.6h-2.8z" fill="#0b1122" opacity=".6"/>',
+  jump: '<path d="M12 2.6 18.2 9h-4.4v7.2h-3.6V9H5.8z" fill="currentColor"/><path d="M4.5 19.2h15v2.2h-15z" fill="currentColor" opacity=".55"/>',
+  curse: '<path d="M12 2 21 19.5H3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M12 8.2v5.6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1.3" fill="currentColor"/>',
+  quake: '<path d="M2 15.5 6.2 11l3.4 3.2L12 9l2.4 4.6L17.4 11 22 15.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 19h18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  tornado: '<path d="M4 5h16l-3 3.6H7zM6.4 10h11.2l-2.6 3H9zM9.4 14.6h5.2L12 21z" fill="currentColor"/>',
+  storm: '<path d="M7.2 15.2a4.2 4.2 0 0 1 .6-8.3 5.6 5.6 0 0 1 10.6 1.7 3.4 3.4 0 0 1-.4 6.6z" fill="currentColor" opacity=".65"/><path d="M12.8 11.4 9 16.6h2.8l-1 4.6 4.2-5.8h-3z" fill="currentColor"/>'
 };
 const iconSvg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.bolt}</svg>`;
 
 /* ------------------------------ Герои ------------------------------ */
+// Каждый герой, как в Go Next!: своё стартовое оружие, пассивка (mods) и активная способность (ability).
+// mods применяются в applyHeroStats: hp, damage, crit, moveMult, armorTake, goldMult, pickupMult, regen, dashCdMult, cdrMult.
 const HEROES = {
   bjorn: {
     id: "bjorn", name: "БЬОРН", title: "Громобой", icon: "hammer", tool: "hammer", weapon: "hammer",
     hp: 120, speed: 7.6, damage: 1.0, crit: 0.08, pickup: 3.8, color: "#ffc857",
-    bonus: "+20% HP • Молот",
+    bonus: "+20% HP • Молот • Толстокожий",
     blurb: "Здоровяк с молотом. Бьёт по всем вокруг и прощает ошибки.",
-    armor: "#4b6288", accent: "#89a6d4", hair: "#5a3825", skin: "#e8c39a", eye: "#3b5f96", style: "bjorn"
+    armor: "#4b6288", accent: "#89a6d4", hair: "#5a3825", skin: "#e8c39a", eye: "#3b5f96", style: "bjorn",
+    mods: { armorTake: 0.86 },
+    passive: { name: "Толстокожий", desc: "-14% получаемого урона" },
+    ability: { id: "quake", name: "Землетрясение", desc: "Сокрушительный удар по земле: отбрасывает и оглушает всех врагов вокруг.", cooldown: 11, icon: "quake" }
   },
   skyla: {
     id: "skyla", name: "СКАЙЛА", title: "Ветряная", icon: "boomerang", tool: "boomerang", weapon: "boomerang",
     hp: 92, speed: 9.0, damage: 0.95, crit: 0.16, pickup: 4.6, color: "#7bf0b0",
-    bonus: "+15% скорость • Бумеранг",
+    bonus: "+15% скорость • Бумеранг • Рывок",
     blurb: "Быстрая охотница. Бумеранг прошивает врагов и возвращается обратно.",
-    armor: "#2f6b5f", accent: "#8ee6c8", hair: "#d8a34a", skin: "#f0c9a4", eye: "#2f8f6a", style: "skyla"
+    armor: "#2f6b5f", accent: "#8ee6c8", hair: "#d8a34a", skin: "#f0c9a4", eye: "#2f8f6a", style: "skyla",
+    mods: { moveMult: 1.1, dashCdMult: 0.72 },
+    passive: { name: "Ветрогонка", desc: "+10% скорость бега, рывок быстрее" },
+    ability: { id: "tornado", name: "Ветряной смерч", desc: "Запускает смерч вперёд: он затягивает врагов и режет их.", cooldown: 12, icon: "tornado" }
   },
   edda: {
     id: "edda", name: "ЭДДА", title: "Громовержец", icon: "bolt", tool: "staff", weapon: "lightning",
     hp: 86, speed: 8.0, damage: 1.15, crit: 0.10, pickup: 4.0, color: "#b59cff",
-    bonus: "+15% урон • Молния",
+    bonus: "+15% урон • Молния • Чаще способность",
     blurb: "Хрупкая, но смертоносная. Молнии бьют сразу по нескольким целям.",
-    armor: "#4a3b7a", accent: "#b59cff", hair: "#e8e3ff", skin: "#d9b28f", eye: "#6a4fd0", style: "edda"
+    armor: "#4a3b7a", accent: "#b59cff", hair: "#e8e3ff", skin: "#d9b28f", eye: "#6a4fd0", style: "edda",
+    mods: { crit: 0.06, cdrMult: 0.85 },
+    passive: { name: "Громоотвод", desc: "+6% крит, способность быстрее" },
+    ability: { id: "storm", name: "Гроза", desc: "Серия молний с неба бьёт по случайным врагам вокруг героя.", cooldown: 12, icon: "bolt" }
+  },
+  don: {
+    id: "don", name: "ДОН БОНК", title: "Джентльмен удачи", icon: "cointoss", tool: "coin", weapon: "coin",
+    hp: 96, speed: 8.6, damage: 1.0, crit: 0.18, pickup: 4.2, color: "#ffd166",
+    bonus: "+18% крит • Монетка • +25% золота",
+    blurb: "Гангстер, решающий всё жребием. Монетка рикошетит по врагам, а «Орёл или решка» может озолотить — или взорвать всё вокруг.",
+    armor: "#6b2f3a", accent: "#ffd166", hair: "#2a1c1a", skin: "#e6bd95", eye: "#7a4a1f", style: "don",
+    mods: { crit: 0.06, goldMult: 1.25 },
+    passive: { name: "Удача игрока", desc: "+6% крит, +25% золота" },
+    ability: { id: "cointoss", name: "Орёл или решка", desc: "Подбрасывает монету: орёл лечит и усиливает крит, решка взрывает врагов золотым дождём.", cooldown: 14, icon: "cointoss" }
+  },
+  zeus: {
+    id: "zeus", name: "ЗЕВУС", title: "Качок Олимпа", icon: "spear", tool: "spear", weapon: "spear",
+    hp: 124, speed: 7.9, damage: 1.1, crit: 0.08, pickup: 3.8, color: "#8fd3ff",
+    bonus: "+10% урон • Копьё-молния • +20 HP",
+    blurb: "Зевс из 80-х: гантели, гром и идеальный пресс. Копьё-молния прошивает врагов насквозь, а «Гнев Олимпа» устраивает грозу.",
+    armor: "#2d5d8c", accent: "#ffe08a", hair: "#f2e7c4", skin: "#e8c39a", eye: "#3fa9ff", style: "zeus",
+    mods: { damage: 1.08, hp: 20 },
+    passive: { name: "Культурист", desc: "+20 HP, +8% урона" },
+    ability: { id: "olympus", name: "Гнев Олимпа", desc: "Обрушивает удары грома на врагов вокруг и оглушает их.", cooldown: 13, icon: "storm" }
+  },
+  mor: {
+    id: "mor", name: "МОР", title: "Чумной доктор", icon: "flask", tool: "flask", weapon: "flask",
+    hp: 90, speed: 8.4, damage: 1.05, crit: 0.1, pickup: 4.7, color: "#9df07a",
+    bonus: "+10% урон • Яд • Реген",
+    blurb: "Маска с клювом, склянка с заразой и железные нервы. Ядовитые лужи замедляют и разъедают орду, а «Моровая вспышка» травит всех вокруг.",
+    armor: "#2f3d36", accent: "#9df07a", hair: "#1b2320", skin: "#d8c9b0", eye: "#9df07a", style: "mor",
+    mods: { pickupMult: 1.15, regen: 0.5, damage: 1.05 },
+    passive: { name: "Иммунитет", desc: "+0.5 HP/с, +15% радиус сбора" },
+    ability: { id: "nova", name: "Моровая вспышка", desc: "Волна чумы отравляет, замедляет и отбрасывает всех врагов рядом.", cooldown: 12, icon: "poison" }
   }
 };
 const HERO_LIST = Object.values(HEROES);
@@ -117,9 +169,50 @@ const WEAPONS = {
     damage: (l) => 16 + 8 * l,
     count: (l) => 1 + Math.floor((l - 1) / 2),
     radius: (l) => 2.2 + 0.12 * (l - 1)
+  },
+  coin: {
+    id: "coin", name: "Гульден удачи", short: "Монетка", icon: "cointoss", color: "#ffd166", rarity: "rare", maxLvl: 6,
+    desc: "Монетка летит к врагу и рикошетит от него к следующему. Каждый отскок — ещё один удар.",
+    perk: "+5 к урону и +1 рикошет (на 3 и 5 уровне).",
+    cooldown: (l) => 1.5 * Math.pow(0.94, l - 1),
+    damage: (l) => 9 + 5 * l,
+    bounces: (l) => 2 + Math.floor(l / 2),
+    range: 14
+  },
+  spear: {
+    id: "spear", name: "Копьё Олимпа", short: "Копьё", icon: "spear", color: "#8fd3ff", rarity: "rare", maxLvl: 6,
+    desc: "Копьё-молния прошивает врагов насквозь и перескакивает разрядом на соседей.",
+    perk: "+7 к урону и дальше бросок. На 4 уровне — второе копьё.",
+    cooldown: (l) => 1.75 * Math.pow(0.94, l - 1),
+    damage: (l) => 13 + 7 * l,
+    count: (l) => 1 + (l >= 4 ? 1 : 0),
+    range: 17
+  },
+  flask: {
+    id: "flask", name: "Чумная склянка", short: "Склянка", icon: "flask", color: "#9df07a", rarity: "rare", maxLvl: 6,
+    desc: "Бросает склянку с заразой: лужа на земле травит и замедляет врагов.",
+    perk: "+3 к урону в тик, больше радиус и время лужи. На 4 уровне — вторая склянка.",
+    cooldown: (l) => 2.3 * Math.pow(0.95, l - 1),
+    damage: (l) => 5 + 3 * l,
+    count: (l) => 1 + (l >= 4 ? 1 : 0),
+    radius: (l) => 2.6 + 0.16 * (l - 1),
+    poolLife: (l) => 3.0 + 0.3 * l,
+    range: 14
   }
 };
 const WEAPON_LIST = Object.values(WEAPONS);
+
+/* Эволюции оружия (как в Go Next!): открываются карточкой, когда оружие прокачано до максимума. */
+const EVOLUTIONS = {
+  hammer: { name: "БОНК-БУРЯ", short: "Буря", icon: "quake", desc: "Молот становится огромным: шире удар, сильнее отбрасывание, а по земле бежит вторая ударная волна.", dmg: 1.5, cd: 0.82, rangeAdd: 1.6, wave: true },
+  boomerang: { name: "Ураганный серп", short: "Серп", icon: "tornado", desc: "Бумерангов больше, они летят дальше и возвращаются быстрее.", dmg: 1.45, cd: 0.82, rangeMul: 1.35, extra: 1 },
+  lightning: { name: "Гнев Тора", short: "Гнев", icon: "storm", desc: "Молнии бьют по большему числу целей и оглушают врагов.", dmg: 1.5, cd: 0.8, targetsAdd: 2, stun: 0.7 },
+  orbit: { name: "Клинковорот", short: "Вихрь", icon: "orbit", desc: "Клинков больше, орбита шире, удары чаще и больнее.", dmg: 1.5, radiusAdd: 0.9, extra: 2, hitCd: 0.4 },
+  fireball: { name: "Метеоритный дождь", short: "Метеор", icon: "fire", desc: "Шаров больше, взрыв шире, а огонь оставляет горящую землю.", dmg: 1.5, cd: 0.85, extra: 1, radiusAdd: 0.7, burn: true },
+  coin: { name: "Золотой дождь", short: "Дождь", icon: "cointoss", desc: "Монетка рикошетит почти бесконечно, а с врагов звенит золото.", dmg: 1.5, cd: 0.85, bouncesAdd: 6, gold: true },
+  spear: { name: "Копьё Зевса", short: "Зевс", icon: "bolt", desc: "Копьё прошивает всю орду, а разряды перескакивают на трёх соседей.", dmg: 1.5, cd: 0.82, extra: 1, chainAdd: 2 },
+  flask: { name: "Чумной котёл", short: "Котёл", icon: "poison", desc: "Склянок больше, лужи шире и живут дольше, отрава сильнее замедляет.", dmg: 1.55, cd: 0.85, extra: 1, radiusAdd: 1.0, lifeAdd: 2.0 }
+};
 
 /* ------------------------------ Пассивные дары ------------------------------ */
 const PASSIVES = {
@@ -135,6 +228,63 @@ const PASSIVES = {
 };
 const RARITY_WEIGHT = { common: 10, rare: 5.5, epic: 2.8, legendary: 1 };
 const RARITY_LABEL = { common: "Обычное", rare: "Редкое", epic: "Эпик", legendary: "Легенда" };
+const EQUIP_RARITY_COLOR = { common: "#d8d4c8", rare: "#62e9ff", epic: "#b388ff", legendary: "#ffc857" };
+
+/* ------------------------------ Экипировка (лут из сундуков) ------------------------------ */
+// tool: тип оружия в руках (hammer | boomerang | staff). stats — бонусы к статам героя.
+const EQUIP_WEAPONS = [
+  { id: "w_oak_maul", name: "Дубовый молот", kind: "weapon", tool: "hammer", icon: "hammer", color: "#ffc857", rarity: "common", stats: { dmg: 0.10 } },
+  { id: "w_iron_hammer", name: "Железный молот", kind: "weapon", tool: "hammer", icon: "hammer", color: "#ffd166", rarity: "rare", stats: { dmg: 0.20, crit: 0.04 } },
+  { id: "w_storm_hammer", name: "Молот бури", kind: "weapon", tool: "hammer", icon: "hammer", color: "#ffe08a", rarity: "epic", stats: { dmg: 0.32, atkSpeed: 0.10, crit: 0.06 } },
+  { id: "w_blood_hammer", name: "Кровавый молот", kind: "weapon", tool: "hammer", icon: "hammer", color: "#ff8a6a", rarity: "legendary", stats: { dmg: 0.45, crit: 0.10, atkSpeed: 0.08 } },
+  { id: "w_gale_boomerang", name: "Бумеранг ветра", kind: "weapon", tool: "boomerang", icon: "boomerang", color: "#7bf0b0", rarity: "common", stats: { dmg: 0.10, atkSpeed: 0.06 } },
+  { id: "w_falcon_boomerang", name: "Соколиный вихрь", kind: "weapon", tool: "boomerang", icon: "boomerang", color: "#8ff5c4", rarity: "rare", stats: { dmg: 0.18, crit: 0.05, move: 0.05 } },
+  { id: "w_tempest_boomerang", name: "Бумеранг бури", kind: "weapon", tool: "boomerang", icon: "boomerang", color: "#a8ffd8", rarity: "epic", stats: { dmg: 0.28, atkSpeed: 0.12, pickup: 0.10 } },
+  { id: "w_sky_boomerang", name: "Бумеранг небес", kind: "weapon", tool: "boomerang", icon: "boomerang", color: "#d6ffe8", rarity: "legendary", stats: { dmg: 0.40, atkSpeed: 0.15, crit: 0.08, move: 0.08 } },
+  { id: "w_apprentice_staff", name: "Посох ученика", kind: "weapon", tool: "staff", icon: "bolt", color: "#b59cff", rarity: "common", stats: { dmg: 0.12 } },
+  { id: "w_rune_staff", name: "Рунный посох", kind: "weapon", tool: "staff", icon: "bolt", color: "#c4adff", rarity: "rare", stats: { dmg: 0.22, regen: 0.4 } },
+  { id: "w_archmage_staff", name: "Посох архимага", kind: "weapon", tool: "staff", icon: "bolt", color: "#d9c8ff", rarity: "epic", stats: { dmg: 0.34, atkSpeed: 0.10, pickup: 0.15 } },
+  { id: "w_star_staff", name: "Звёздный посох", kind: "weapon", tool: "staff", icon: "bolt", color: "#f0e6ff", rarity: "legendary", stats: { dmg: 0.42, atkSpeed: 0.15, crit: 0.08, pickup: 0.20 } },
+  { id: "w_lucky_coin", name: "Счастливый гульден", kind: "weapon", tool: "coin", icon: "cointoss", color: "#ffd166", rarity: "rare", stats: { dmg: 0.12, crit: 0.06 } },
+  { id: "w_thunder_spear", name: "Копьё грома", kind: "weapon", tool: "spear", icon: "spear", color: "#8fd3ff", rarity: "epic", stats: { dmg: 0.28, atkSpeed: 0.08, crit: 0.04 } },
+  { id: "w_plague_flask", name: "Чумная склянка", kind: "weapon", tool: "flask", icon: "flask", color: "#9df07a", rarity: "epic", stats: { dmg: 0.26, regen: 0.5, pickup: 0.10 } }
+];
+const EQUIP_ARMORS = [
+  { id: "a_linen", name: "Льняная куртка", kind: "armor", icon: "shield", color: "#d8d4c8", rarity: "common", stats: { hp: 15 } },
+  { id: "a_leather", name: "Кожаный доспех", kind: "armor", icon: "shield", color: "#c9a06a", rarity: "common", stats: { hp: 20, armorTake: 0.96 } },
+  { id: "a_studded", name: "Клёпаная куртка", kind: "armor", icon: "shield", color: "#a9c6e8", rarity: "rare", stats: { hp: 30, armorTake: 0.94 } },
+  { id: "a_chain", name: "Кольчуга", kind: "armor", icon: "shield", color: "#b8c6d6", rarity: "rare", stats: { hp: 35, armorTake: 0.90 } },
+  { id: "a_ranger", name: "Плащ следопыта", kind: "armor", icon: "boot", color: "#7bf0b0", rarity: "rare", stats: { move: 0.08, crit: 0.04 } },
+  { id: "a_plate", name: "Стальная кираса", kind: "armor", icon: "shield", color: "#9fb8d8", rarity: "epic", stats: { hp: 55, armorTake: 0.86, move: -0.04 } },
+  { id: "a_robe", name: "Мантия мудреца", kind: "armor", icon: "bolt", color: "#b59cff", rarity: "epic", stats: { hp: 25, atkSpeed: 0.10, pickup: 0.20 } },
+  { id: "a_dragon", name: "Чешуя дракона", kind: "armor", icon: "shield", color: "#ff9a5a", rarity: "legendary", stats: { hp: 80, armorTake: 0.82, regen: 0.6 } },
+  { id: "a_titan", name: "Броня титана", kind: "armor", icon: "shield", color: "#ffc857", rarity: "legendary", stats: { hp: 100, armorTake: 0.80, move: -0.05, dmg: 0.10 } }
+];
+const EQUIP_ITEMS = EQUIP_WEAPONS.concat(EQUIP_ARMORS);
+const EQUIP_BY_ID = {};
+for (const it of EQUIP_ITEMS) EQUIP_BY_ID[it.id] = it;
+function equipDesc(item) {
+  const s = (item && item.stats) || {};
+  const parts = [];
+  if (s.dmg) parts.push(`+${Math.round(s.dmg * 100)}% урона`);
+  if (s.atkSpeed) parts.push(`+${Math.round(s.atkSpeed * 100)}% скорости атаки`);
+  if (s.move) parts.push(`${s.move > 0 ? "+" : ""}${Math.round(s.move * 100)}% скорости бега`);
+  if (s.hp) parts.push(`+${s.hp} к макс. HP`);
+  if (s.crit) parts.push(`+${Math.round(s.crit * 100)}% крита`);
+  if (s.critMult) parts.push(`+${s.critMult} к крит. урону`);
+  if (s.pickup) parts.push(`+${Math.round(s.pickup * 100)}% радиуса сбора`);
+  if (s.regen) parts.push(`+${s.regen} HP/с`);
+  if (s.armorTake) parts.push(`-${Math.round((1 - s.armorTake) * 100)}% получаемого урона`);
+  return parts.join(" • ");
+}
+function heroBaseEquip(h) {
+  const tool = (h && h.tool) || "hammer";
+  const names = { hammer: "Молот героя", boomerang: "Бумеранг героя", staff: "Посох героя", coin: "Монетка героя", spear: "Копьё героя", flask: "Склянка героя" };
+  return {
+    id: "base_" + tool, name: names[tool] || "Оружие героя",
+    kind: "weapon", tool, icon: (h && h.icon) || "hammer", color: (h && h.color) || "#ffc857", rarity: "common", stats: {}, base: true
+  };
+}
 
 /* ------------------------------ Кузница ------------------------------ */
 const META_UPGRADES = [
@@ -204,12 +354,12 @@ const SFX = {
     o.start(t);
     o.stop(t + dur + 0.03);
   },
-  noise(dur = 0.15, vol = 0.06, freq = 1200, when = 0, type = "lowpass", freqEnd = null) {
+  noise(dur = 0.15, vol = 0.06, freq = 1200, when = 0, type = "lowpass", freqEnd = null, q = 0.9, offset = null) {
     if (this.muted) return;
     this.ensure();
     if (!this.ctx || !this.master) return;
     if (!this.noiseBuf) {
-      const len = Math.floor(this.ctx.sampleRate * 0.5);
+      const len = Math.floor(this.ctx.sampleRate * 1.2);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
@@ -220,26 +370,90 @@ const SFX = {
     src.buffer = this.noiseBuf;
     const f = this.ctx.createBiquadFilter();
     f.type = type;
-    f.frequency.setValueAtTime(freq, t);
+    f.Q.value = q;
+    f.frequency.setValueAtTime(Math.max(40, freq), t);
     if (freqEnd) f.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + dur);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(Math.max(0.0002, vol), t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(f).connect(g).connect(this.sfxBus || this.master);
-    src.start(t);
-    src.stop(t + dur + 0.03);
+    src.start(t, offset === null ? Math.random() * 0.45 : offset, dur + 0.04);
   },
   swing() { this.noise(0.1, 0.045, 900, 0, "bandpass"); this.tone(300, 0.08, "sine", 0.025, 130); },
   whoosh() { this.noise(0.24, 0.05, 360, 0, "bandpass", 1900); this.tone(120, 0.22, "sine", 0.03, 300); },
-  smash() {
-    this.tone(96, 0.3, "sawtooth", 0.12, 34);
-    this.tone(56, 0.36, "triangle", 0.11, 27, 0.02);
-    this.noise(0.24, 0.11, 460);
-    this.noise(0.06, 0.055, 2600, 0.01, "highpass");
+  // Плотный «мясной» удар: низкий толчок тела + щелчок + короткий хруст.
+  // pitch слегка гуляет на каждом попадании, поэтому серия ударов не звучит одинаково.
+  impact(pitch = 1, weight = 1) {
+    if (this.muted) return;
+    this.ensure();
+    if (!this.ctx || !this.master) return;
+    const p = pitch;
+    const w = weight;
+    const t = this.ctx.currentTime;
+    // Толчок и низкая «масса» тела.
+    this.tone(148 * p, 0.085 + 0.02 * w, "sine", 0.125 * w, 54 * p, 0);
+    this.tone(96 * p, 0.07 + 0.025 * w, "triangle", 0.068 * w, 42 * p, 0.004);
+    this.tone(235 * p, 0.032, "triangle", 0.036 * w, 110 * p, 0);
+    // Хруст/шлепок в середине и звонкий срез для читаемости атаки.
+    this.noise(0.055 + 0.02 * w, 0.095 * w, 1050 * p, 0, "bandpass", 520 * p, 0.85);
+    this.noise(0.032, 0.045 * w, 3200 * p, 0, "highpass", null, 0.7);
+    if (w > 1.15) this.noise(0.16, 0.06 * w, 380 * p, 0.008, "lowpass", 140 * p, 0.7);
   },
-  bonk() { this.tone(125, 0.16, "sawtooth", 0.1, 48); this.tone(72, 0.2, "triangle", 0.09, 36, 0.015); this.noise(0.12, 0.08, 700); },
-  hit() { this.tone(210, 0.05, "square", 0.032, 120); },
-  kill() { this.tone(150, 0.11, "triangle", 0.055, 60); this.noise(0.1, 0.045, 1500, 0, "bandpass"); },
+  smash() {
+    const p = 1 + rand(-0.055, 0.055);
+    this.impact(p * 0.92, 1.28);
+    this.tone(76 * p, 0.34, "sine", 0.14, 29 * p, 0.01);
+    this.noise(0.26, 0.085, 420 * p, 0.01, "lowpass", 130 * p, 0.8);
+    this.noise(0.07, 0.045, 2100 * p, 0.015, "highpass", null, 0.7);
+  },
+  bonk() {
+    const p = 1 + rand(-0.07, 0.07);
+    this.impact(p, 1.16);
+    // Короткий деревянно-металлический резонанс молота.
+    this.tone(350 * p, 0.065, "triangle", 0.028, 210 * p, 0.012);
+    this.noise(0.085, 0.055, 1900 * p, 0.006, "bandpass", 900 * p, 1.15);
+  },
+  hit() {
+    const p = 1 + rand(-0.075, 0.075);
+    this.impact(p, 0.88);
+  },
+  kill() {
+    const p = 1 + rand(-0.08, 0.08);
+    this.impact(p * 0.9, 1.02);
+    this.tone(132 * p, 0.16, "triangle", 0.06, 48 * p, 0.01);
+    this.noise(0.12, 0.05, 1500 * p, 0.01, "bandpass", 700 * p, 0.9);
+  },
+  throw() {
+    const p = 1 + rand(-0.07, 0.07);
+    this.noise(0.2, 0.055, 520 * p, 0, "bandpass", 1900 * p, 0.8);
+    this.tone(250 * p, 0.15, "triangle", 0.035, 540 * p);
+  },
+  bolt() {
+    const p = 1 + rand(-0.08, 0.08);
+    this.noise(0.11, 0.06, 2900 * p, 0, "bandpass", 1200 * p, 1.3);
+    this.tone(920 * p, 0.09, "sawtooth", 0.03, 210 * p);
+    this.tone(520 * p, 0.14, "sine", 0.04, 1500 * p, 0.01);
+  },
+  fire() {
+    const p = 1 + rand(-0.06, 0.06);
+    this.noise(0.3, 0.07, 320 * p, 0, "lowpass", 1100 * p, 0.8);
+    this.noise(0.16, 0.035, 1700 * p, 0.02, "bandpass", 700 * p, 0.9);
+    this.tone(112 * p, 0.24, "sine", 0.045, 58 * p);
+  },
+  slam() {
+    const p = 1 + rand(-0.055, 0.055);
+    this.impact(p * 0.78, 1.35);
+    this.tone(58 * p, 0.42, "sine", 0.16, 24 * p, 0.01);
+    this.noise(0.32, 0.09, 300 * p, 0, "lowpass", 90 * p, 0.8);
+    this.noise(0.055, 0.05, 2600 * p, 0.018, "highpass", null, 0.7);
+  },
+  bossDown() {
+    const p = 1 + rand(-0.05, 0.05);
+    this.impact(p * 0.8, 1.4);
+    this.tone(150 * p, 0.85, "sawtooth", 0.075, 36 * p, 0.02);
+    this.tone(72 * p, 0.95, "triangle", 0.09, 26 * p, 0.04);
+    this.noise(0.7, 0.08, 340 * p, 0.02, "lowpass", 95 * p, 0.8);
+  },
   pickup() { this.tone(880, 0.07, "sine", 0.035, 1250); },
   coin() { this.tone(1320, 0.06, "square", 0.028, 1760); this.tone(1760, 0.09, "square", 0.022, 2200, 0.05); },
   heal() { [520, 660, 880].forEach((f, i) => this.tone(f, 0.12, "sine", 0.05, f * 1.04, i * 0.07)); },
@@ -248,8 +462,12 @@ const SFX = {
   die() { this.tone(190, 0.5, "sawtooth", 0.08, 35); this.tone(90, 0.65, "triangle", 0.06, 25, 0.05); },
   chest() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.13, "triangle", 0.06, f * 1.01, i * 0.06)); this.noise(0.25, 0.025, 4000, 0.15, "highpass"); },
   thunder() { this.noise(0.26, 0.11, 1900, 0, "bandpass"); this.tone(95, 0.22, "sawtooth", 0.08, 38); },
-  explode() { this.noise(0.3, 0.12, 650); this.tone(85, 0.26, "triangle", 0.1, 34); },
+  explode() { const p = 1 + rand(-0.06, 0.06); this.impact(p * 0.85, 1.2); this.noise(0.32, 0.11, 620 * p, 0, "lowpass", 180 * p, 0.8); this.tone(84 * p, 0.28, "triangle", 0.09, 32 * p, 0.012); },
   dash() { this.noise(0.15, 0.045, 1300, 0, "bandpass"); this.tone(520, 0.12, "sine", 0.028, 180); },
+  jump() { this.tone(320, 0.12, "sine", 0.05, 640); this.noise(0.07, 0.022, 1500, 0, "bandpass"); },
+  dive() { this.tone(560, 0.16, "triangle", 0.05, 110); this.noise(0.14, 0.045, 900, 0, "lowpass", 190); },
+  ability() { [392, 587, 880].forEach((f, i) => this.tone(f, 0.16, "triangle", 0.05, f * 1.02, i * 0.05)); },
+  poison() { this.noise(0.22, 0.05, 420, 0, "bandpass", 230); this.tone(140, 0.2, "sine", 0.038, 88); },
   boss() { this.tone(70, 0.7, "sawtooth", 0.11, 38); this.tone(105, 0.6, "square", 0.05, 55, 0.08); this.noise(0.5, 0.07, 320); },
   revive() { [392, 523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.18, "triangle", 0.06, f * 1.01, i * 0.07)); },
   buy() { this.tone(660, 0.08, "square", 0.04, 880); this.tone(990, 0.12, "triangle", 0.05, 1320, 0.07); },
@@ -262,7 +480,7 @@ const DEFAULT_SETTINGS = {
   shake: true, damageNumbers: true, particles: true, shadows: true, flashes: true, fps: false
 };
 const SETTINGS_DEFS = [
-  { key: "music", type: "toggle", name: "Фоновая музыка", desc: "Процедурный саундтрек: меню, бой и боссы." },
+  { key: "music", type: "toggle", name: "Фоновая музыка", desc: "Спокойный lo-fi эмбиент: мягкие клавиши, тёплый бас и винил." },
   { key: "musicVol", type: "range", name: "Громкость музыки", desc: "Отдельная громкость саундтрека.", dimWhen: "music" },
   { key: "sfxVol", type: "range", name: "Громкость эффектов", desc: "Удары, взрывы, подбор предметов." },
   { key: "shake", type: "toggle", name: "Тряска камеры", desc: "Отдача от ударов, боссов и взрывов." },
